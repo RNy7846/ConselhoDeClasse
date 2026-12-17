@@ -1,8 +1,8 @@
-import { ArrowRight, Check, CircleAlert, ClipboardCopy, ExternalLink, FileText, Link2, PlayCircle, PlugZap, ScanSearch } from "lucide-react";
-import { useMemo, useState, type FormEvent } from "react";
+import { ArrowRight, Check, CircleAlert, ClipboardCopy, ExternalLink, FileText, Link2, PlugZap, RefreshCw, ScanSearch, Users } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 
-import { Aviso, Botao, CabecalhoPagina, CaixaErro, Campo, Cartao, Entrada as CampoTexto, Etiqueta } from "../componentes/ui";
+import { BarraProgresso, Botao, CabecalhoPagina, CaixaErro, Campo, Cartao, Entrada as CampoTexto, Etiqueta } from "../componentes/ui";
 import { useSessao } from "../estado/Sessao";
 import { ErroSige, type PaginaSige, type ScriptSige } from "../sige/cliente";
 import { ROTULO_REDE, usuarioMascarado } from "../sige/login";
@@ -10,8 +10,66 @@ import { caminhoDigitado, ehScript, mapaComoTexto, mapearPagina, mascarar, scrip
 import { CAMINHO_MAPA_NOTAS, testarLeitura, testeComoTexto, type PassoTeste } from "../sige/mapaNotas";
 import { ehTelaLogin, pareceSessaoExpirada, verificarPagina } from "../sige/paginas";
 
+/** Andamento da leitura automática das notas, que começa logo depois do login. */
+function LeituraDasNotas() {
+  const { coleta, dados, lerDeNovo } = useSessao();
+  const navegar = useNavigate();
+  if (!coleta) return null;
+  const turmas = dados?.origem === "sige" ? dados.turmas : [];
+  const estudantes = turmas.reduce((soma, t) => soma + t.alunos.length, 0);
+  const pronta = coleta.situacao === "pronta";
+  const verTurmas =
+    turmas.length > 0 ? (
+      <Botao variante={pronta ? "primario" : "secundario"} icone={Users} onClick={() => navegar("/turmas")}>
+        {pronta ? "Ver as turmas" : `Ver as turmas já lidas (${turmas.length})`}
+      </Botao>
+    ) : undefined;
+
+  if (coleta.situacao === "falhou") {
+    return (
+      <Cartao titulo="Leitura das notas" acoes={verTurmas}>
+        <CaixaErro erro={coleta.erro} aoTentar={lerDeNovo} />
+      </Cartao>
+    );
+  }
+  if (pronta) {
+    return (
+      <Cartao
+        titulo="Notas lidas do SIGE"
+        subtitulo={`${turmas.length} ${turmas.length === 1 ? "turma" : "turmas"} e ${estudantes} estudantes, de todos os períodos já iniciados.`}
+        acoes={verTurmas}
+      >
+        <p className="text-sm text-tinta-2">
+          O Mapa de Notas do SIGE traz só as notas: a frequência e o limite de faltas ficam em branco.{" "}
+          <button type="button" onClick={lerDeNovo} className="inline-flex items-center gap-1 font-medium text-marca-700 underline">
+            <RefreshCw className="size-3.5" aria-hidden /> Ler de novo
+          </button>
+        </p>
+      </Cartao>
+    );
+  }
+  const andamento = coleta.total ? (coleta.feitos * 100) / coleta.total : 0;
+  return (
+    <Cartao
+      titulo="Lendo as notas no SIGE"
+      subtitulo="O painel baixa o Mapa de Notas de cada turma e período, com uma pausa entre os pedidos para não sobrecarregar o SIGE. Cada turma aparece no painel assim que fica pronta."
+      acoes={verTurmas}
+    >
+      <div className="flex flex-col gap-2" aria-live="polite">
+        <BarraProgresso valor={andamento} rotulo="Andamento da leitura das notas" />
+        <p className="text-sm text-tinta-2">
+          {coleta.totalTurmas
+            ? `Turma ${Math.min(coleta.turmasLidas + 1, coleta.totalTurmas)} de ${coleta.totalTurmas}`
+            : "Preparando"}{" "}
+          · {coleta.etapa}
+        </p>
+      </div>
+    </Cartao>
+  );
+}
+
 export function Conectado() {
-  const { sige, abrirExemplo, abrirPaginaSige, voltarPaginaSige, sair } = useSessao();
+  const { sige, coleta, abrirPaginaSige, voltarPaginaSige, sair } = useSessao();
   const navegar = useNavigate();
   const [abrindo, setAbrindo] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -22,7 +80,14 @@ export function Conectado() {
   const [passos, setPassos] = useState<PassoTeste[]>([]);
 
   const mapas = useMemo(() => (sige ? sige.paginas.map(mapearPagina) : []), [sige]);
+  // Terminou a leitura com esta tela aberta: vai direto para as turmas.
+  const situacaoAnterior = useRef(coleta?.situacao);
+  useEffect(() => {
+    if (situacaoAnterior.current === "lendo" && coleta?.situacao === "pronta") navegar("/turmas");
+    situacaoAnterior.current = coleta?.situacao;
+  }, [coleta?.situacao, navegar]);
   if (!sige) return null;
+  const lendo = coleta?.situacao === "lendo";
   const atual = mapas.at(-1);
   const paginaAtual = sige.paginas.at(-1);
 
@@ -134,30 +199,20 @@ export function Conectado() {
         acoes={<Etiqueta tom="bom"><PlugZap className="size-3.5" aria-hidden /> Sessão ativa nesta aba</Etiqueta>}
       />
 
-      <Aviso>
-        <p>
-          <strong>O login funcionou.</strong> A leitura automática das turmas, notas e faltas ainda está em desenvolvimento. Por enquanto você
-          pode ver os painéis com dados de exemplo e, se quiser ajudar, testar a leitura e copiar o mapa abaixo para o desenvolvedor.
-        </p>
-        <div className="mt-3">
-          <Botao
-            variante="primario"
-            icone={PlayCircle}
-            onClick={() => {
-              abrirExemplo();
-              navegar("/turmas");
-            }}
-          >
-            Ver painéis com dados de exemplo
-          </Botao>
-        </div>
-      </Aviso>
+      <LeituraDasNotas />
 
       <Cartao
-        titulo="Testar a leitura automática"
-        subtitulo="Abre a tela Mapa de Notas e percorre sozinho: escola e ano letivo, ofertas e períodos, turmas da 1ª oferta, disciplinas da 1ª turma e os relatórios dela (1º período e média anual). Ainda não mostra notas. O resultado entra no mapa copiado, anonimizado."
+        titulo="Diagnóstico da leitura"
+        subtitulo="Se a leitura das notas falhar: refaz o caminho na tela Mapa de Notas (ofertas, períodos, 1ª turma e os relatórios dela) e descreve o que o SIGE respondeu. O resultado entra no mapa copiado, anonimizado, para enviar ao desenvolvedor."
         acoes={
-          <Botao variante="primario" icone={ScanSearch} carregando={testando} disabled={abrindo !== null && !testando} onClick={() => void testar()}>
+          <Botao
+            variante="secundario"
+            icone={ScanSearch}
+            carregando={testando}
+            disabled={(abrindo !== null && !testando) || lendo}
+            title={lendo ? "Espere a leitura das notas terminar" : undefined}
+            onClick={() => void testar()}
+          >
             {testando ? "Testando…" : passos.length ? "Testar de novo" : "Testar a leitura"}
           </Botao>
         }

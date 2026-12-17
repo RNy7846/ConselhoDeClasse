@@ -42,7 +42,9 @@ export function Aluno() {
           subtitulo={
             <>
               {t.turma.nome}
-              {a.aluno.numeroChamada !== null && <> · nº {a.aluno.numeroChamada}</>} · matrícula {a.aluno.matricula}
+              {a.aluno.numeroChamada !== null && <> · nº {a.aluno.numeroChamada}</>}
+              {/* Lido do Mapa de Notas, o estudante tem só um código interno (o relatório não traz matrícula). */}
+              {/^\d+$/.test(a.aluno.matricula) && <> · matrícula {a.aluno.matricula}</>}
             </>
           }
           acoes={

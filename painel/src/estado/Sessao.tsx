@@ -8,8 +8,11 @@ import { criarParametros, type Parametros } from "../analise/motor";
 import { analisarTurma, type AnaliseTurma } from "../analise/turma";
 import { gerarExemplo } from "../dados/exemplo";
 import type { DadosSige } from "../dados/modelo";
-import type { ClienteSige, PaginaSige } from "../sige/cliente";
+import { ErroSige, type ClienteSige, type PaginaSige } from "../sige/cliente";
+import { ColetaInterrompida, coletarNotas, type ProgressoColeta } from "../sige/coleta";
 import type { Rede } from "../sige/login";
+import { CAMINHO_MAPA_NOTAS } from "../sige/mapaNotas";
+import { ehTelaLogin } from "../sige/paginas";
 
 /** Sem uso por este tempo, o painel sai sozinho (computadores compartilhados na escola). */
 export const INATIVIDADE_MS = 30 * 60 * 1000;
@@ -22,8 +25,16 @@ export interface ConexaoSige {
   paginas: PaginaSige[]; // páginas abertas pelo mapa (a primeira é a de após o login)
 }
 
+/** Leitura automática das notas, que começa logo depois do login. */
+export interface EstadoColeta extends ProgressoColeta {
+  situacao: "lendo" | "pronta" | "falhou";
+  erro: string | null;
+}
+
 interface ValorSessao {
   dados: DadosSige | null;
+  coleta: EstadoColeta | null;
+  lerDeNovo: () => void;
   analises: AnaliseTurma[];
   criterios: Parametros;
   sige: ConexaoSige | null;
@@ -45,10 +56,14 @@ export function ProvedorSessao({ children }: { children: ReactNode }) {
   const [sige, setSige] = useState<ConexaoSige | null>(null);
   const [criterios, setCriterios] = useState<Parametros>(() => criarParametros());
   const [avisoSaida, setAvisoSaida] = useState<string | null>(null);
+  const [coleta, setColeta] = useState<EstadoColeta | null>(null);
   const sigeRef = useRef<ConexaoSige | null>(null);
   sigeRef.current = sige;
+  const geracaoColeta = useRef(0); // cada leitura nova (ou "Sair") invalida a anterior
 
   const sair = useCallback((aviso?: string) => {
+    geracaoColeta.current++;
+    setColeta(null);
     sigeRef.current?.cliente.encerrar();
     setSige(null);
     setDados(null);
@@ -56,12 +71,56 @@ export function ProvedorSessao({ children }: { children: ReactNode }) {
     setAvisoSaida(aviso ?? null);
   }, []);
 
+  // Abre o Mapa de Notas e lê todas as turmas; cada turma pronta já aparece no painel.
+  const coletar = useCallback(
+    async (c: ConexaoSige) => {
+      const minha = ++geracaoColeta.current;
+      const ativa = () => geracaoColeta.current === minha;
+      const inicial: EstadoColeta = { situacao: "lendo", etapa: "Abrindo o Mapa de Notas", feitos: 0, total: 0, turmasLidas: 0, totalTurmas: 0, erro: null };
+      let ultimo = inicial;
+      setColeta(inicial);
+      try {
+        const pagina = await c.cliente.pedir({ metodo: "GET", caminho: CAMINHO_MAPA_NOTAS, referencia: c.paginas[0]?.url });
+        if (!ativa()) return;
+        if (ehTelaLogin(pagina.html)) throw new ErroSige("sessao_expirada", "A sessão do SIGE expirou. Entre de novo para continuar.");
+        const lidos = await coletarNotas(c.cliente, pagina, {
+          ativa,
+          aoAvancar: (progresso, parcial) => {
+            if (!ativa()) return;
+            ultimo = { ...progresso, situacao: "lendo", erro: null };
+            setColeta(ultimo);
+            if (parcial) setDados(parcial);
+          },
+        });
+        if (!ativa()) return;
+        setDados(lidos);
+        setColeta({ ...ultimo, feitos: ultimo.total, turmasLidas: ultimo.totalTurmas, etapa: "Pronto", situacao: "pronta" });
+      } catch (e) {
+        if (!ativa() || e instanceof ColetaInterrompida) return;
+        if (e instanceof ErroSige && e.codigo === "sessao_expirada") {
+          sair(e.message);
+          return;
+        }
+        const erro = e instanceof Error ? e.message : "Não foi possível ler as notas no SIGE.";
+        setColeta({ ...ultimo, situacao: "falhou", erro });
+      }
+    },
+    [sair],
+  );
+
   const abrirExemplo = useCallback(() => setDados(gerarExemplo().dados), []);
   const abrirDados = useCallback((d: DadosSige) => setDados(d), []);
-  const conectar = useCallback((c: ConexaoSige) => {
-    setAvisoSaida(null);
-    setSige(c);
-  }, []);
+  const conectar = useCallback(
+    (c: ConexaoSige) => {
+      setAvisoSaida(null);
+      setSige(c);
+      void coletar(c);
+    },
+    [coletar],
+  );
+  const lerDeNovo = useCallback(() => {
+    if (sigeRef.current) void coletar(sigeRef.current);
+  }, [coletar]);
   const abrirPaginaSige = useCallback((p: PaginaSige) => setSige((s) => (s ? { ...s, paginas: [...s.paginas, p] } : s)), []);
   const voltarPaginaSige = useCallback(
     (indice: number) => setSige((s) => (s ? { ...s, paginas: s.paginas.slice(0, Math.max(1, indice + 1)) } : s)),
@@ -125,6 +184,8 @@ export function ProvedorSessao({ children }: { children: ReactNode }) {
   const valor = useMemo<ValorSessao>(
     () => ({
       dados,
+      coleta,
+      lerDeNovo,
       analises,
       criterios,
       sige,
@@ -138,7 +199,23 @@ export function ProvedorSessao({ children }: { children: ReactNode }) {
       sair,
       limparAviso,
     }),
-    [dados, analises, criterios, sige, avisoSaida, abrirExemplo, abrirDados, conectar, abrirPaginaSige, voltarPaginaSige, definirCriterios, sair, limparAviso],
+    [
+      dados,
+      coleta,
+      lerDeNovo,
+      analises,
+      criterios,
+      sige,
+      avisoSaida,
+      abrirExemplo,
+      abrirDados,
+      conectar,
+      abrirPaginaSige,
+      voltarPaginaSige,
+      definirCriterios,
+      sair,
+      limparAviso,
+    ],
   );
   return <Contexto.Provider value={valor}>{children}</Contexto.Provider>;
 }

@@ -16,9 +16,9 @@ O repositório tem duas partes:
 
 ### Próximos passos
 
-- Leitura automática das turmas, notas e faltas nas páginas internas do Acadêmico. Hoje o
-  painel já faz o login e mapeia as páginas; os relatórios funcionam com os dados de exemplo
-  ou com um arquivo JSON.
+- Ler a frequência. O Mapa de Notas do SIGE não traz faltas nem aulas dadas, então hoje o
+  painel mostra só as notas e a frequência fica em branco; falta achar o relatório do
+  Acadêmico que tenha as faltas por disciplina.
 
 ## Painel Pedagógico (GitHub Pages)
 
@@ -32,6 +32,10 @@ Navegador (GitHub Pages)  ──►  intermediario/ (Cloudflare Worker)  ──�
 
 - **Entrada:** login com usuário e senha do SIGE (Estado ou Município), modo de exemplo com seis
   turmas fictícias ou abertura de um JSON baixado antes. Aviso claro de que não é o SIGE oficial.
+- **Leitura das notas:** logo depois do login o painel baixa, pelo intermediário, o relatório do
+  Mapa de Notas (planilha .xls) de cada turma e de cada período já iniciado, lê as notas no
+  próprio navegador e mostra cada turma assim que fica pronta. Há uma pausa entre os pedidos,
+  então a leitura leva alguns minutos; sair no meio cancela o que falta.
 - **Retrato da turma:** narrativa, grupos ("Precisa de apoio", "Em atenção", "No caminho certo")
   com o motivo de cada estudante, ranking da pior para a melhor situação, disciplinas com
   dificuldade coletiva, evolução de média e frequência, quem caiu ou melhorou, limite de faltas,

@@ -18,7 +18,7 @@ const classeNav = ({ isActive }: { isActive: boolean }) =>
   );
 
 export function Layout() {
-  const { dados, sige, sair } = useSessao();
+  const { dados, sige, coleta, sair } = useSessao();
   const navegar = useNavigate();
   const { pathname } = useLocation();
   const conteudo = useRef<HTMLElement>(null);
@@ -102,6 +102,18 @@ export function Layout() {
           </nav>
         </div>
       </header>
+      {coleta?.situacao === "lendo" && pathname !== "/sige" && (
+        <div className="border-b border-marca-100 bg-marca-50 print:hidden" aria-live="polite">
+          <p className="mx-auto max-w-7xl px-4 py-2 text-sm text-marca-800 sm:px-6">
+            Lendo as notas no SIGE
+            {coleta.totalTurmas ? ` (turma ${Math.min(coleta.turmasLidas + 1, coleta.totalTurmas)} de ${coleta.totalTurmas})` : ""}. As turmas
+            aparecem aqui assim que ficam prontas.{" "}
+            <NavLink to="/sige" className="font-medium underline">
+              Ver andamento
+            </NavLink>
+          </p>
+        </div>
+      )}
 
       <main id="conteudo" ref={conteudo} tabIndex={-1} className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 outline-none sm:px-6 print:max-w-none print:p-0">
         <Outlet />

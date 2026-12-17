@@ -353,12 +353,14 @@ export function narrativaTurma(t: AnaliseTurma, params: Parametros): string[] {
 
   const f = t.frequencia;
   paragrafos.push(
-    f.abaixo.length
-      ? `${plural(f.abaixo.length, "estudante está", "estudantes estão")} com frequência geral abaixo de ${pctLimite(params.frequenciaMinima)}` +
+    t.frequenciaGeral === null
+      ? "A frequência não está disponível nos dados lidos do SIGE, então não entra nesta análise."
+      : f.abaixo.length
+        ? `${plural(f.abaixo.length, "estudante está", "estudantes estão")} com frequência geral abaixo de ${pctLimite(params.frequenciaMinima)}` +
           (f.alerta.length ? ` e ${f.alerta.length} ${f.alerta.length === 1 ? "está" : "estão"} perto do limite.` : ".")
-      : f.alerta.length
-        ? `Ninguém está abaixo da frequência mínima, mas ${plural(f.alerta.length, "estudante está", "estudantes estão")} perto do limite.`
-        : "Nenhum estudante está com frequência geral abaixo da mínima ou perto dela.",
+        : f.alerta.length
+          ? `Ninguém está abaixo da frequência mínima, mas ${plural(f.alerta.length, "estudante está", "estudantes estão")} perto do limite.`
+          : "Nenhum estudante está com frequência geral abaixo da mínima ou perto dela.",
   );
 
   if (ult && t.periodoAnterior) {
