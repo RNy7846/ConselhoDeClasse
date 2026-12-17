@@ -3,8 +3,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { ClienteSige, ErroSige, decodificar } from "./cliente";
-import { entrarNoSige, type Credenciais } from "./login";
-import { mapaComoTexto, mapearPagina, mascarar, mascararCaminho, pareceNome } from "./mapa";
+import { entrarNoSige, usuarioMascarado, type Credenciais } from "./login";
+import { caminhoDigitado, mapaComoTexto, mapearPagina, mascarar, mascararCaminho, ocultarNomes, pareceNome } from "./mapa";
 import { lerFormularioLogin, mensagemAlerta, pareceSessaoExpirada } from "./paginas";
 
 const MAIN = `<html><body><form name="frmAcesso" method="post"><input type="hidden" name="nrAcesso"></form>Módulos</body></html>`;
@@ -270,5 +270,92 @@ describe("mapa de páginas", () => {
       ["topFrame", "/academico/academico/topo.asp", "/academico/academico/topo.asp"],
       ["mainFrame", "/academico/academico/menu.asp?cd_Usuario=…&tp=A", "/academico/academico/menu.asp?cd_Usuario=1234567&tp=A"],
     ]);
+  });
+});
+
+// Página de relatório no formato típico do Acadêmico (sintética): filtros em listas, oferta
+// carregada por AJAX ao escolher a turma e exportação por botões.
+const MATERIAL_ESCRITURACAO = `<html><head><title>Material de Escrituração</title>
+<script src="../../js/funcoes.js"></script>
+<script>
+function carregaOferta(turma) { var x = new XMLHttpRequest(); x.open("GET", "ajax/ofertas.asp?cd_turma=" + turma, false); }
+function gerar(formato) { window.open('MaterialEscrituracaoImprimir.asp?formato=' + formato); }
+</script></head><body>
+<form name="frmRelatorio" method="post" action="MaterialEscrituracao.asp">
+<input type="hidden" name="acao" value="listar"><input type="hidden" name="cd_Escola" value="23456789">
+<select name="nr_AnoLetivo"><option value="2026" selected>2026</option><option value="2025">2025</option></select>
+<select name="cd_Turma" onchange="carregaOferta(this.value)"><option value="">Selecione</option>
+<option value="123456">1º ANO A - MANHÃ</option><option value="123457">2º ANO B - TARDE</option></select>
+<select name="cd_Oferta"><option value="987654">MATEMÁTICA - JOSÉ DA SILVA</option>
+<option value="987655">LÍNGUA PORTUGUESA - MARIA DE SOUZA LIMA</option></select>
+<input type="button" value="Gerar PDF" onclick="gerar('pdf')">
+<input type="button" value="Exportar XLS" onclick="gerar('xls')">
+<input type="submit" value="Pesquisar">
+</form></body></html>`;
+
+describe("mapa de páginas de relatório", () => {
+  it("oculta nomes dentro de textos maiores", () => {
+    expect(ocultarNomes("MATEMÁTICA - JOSÉ DA SILVA")).toBe("MATEMÁTICA - [nome]");
+    expect(ocultarNomes("Aluno: Ana Clara de Sousa (matriculado)")).toBe("Aluno: [nome] (matriculado)");
+    expect(ocultarNomes("1º ANO A - MANHÃ")).toBe("1º ANO A - MANHÃ");
+    expect(ocultarNomes("LÍNGUA PORTUGUESA")).toBe("LÍNGUA PORTUGUESA");
+    expect(ocultarNomes("PLANO DE AULA")).toBe("PLANO DE AULA");
+    expect(ocultarNomes("ENTURMAÇÃO EM LOTE")).toBe("ENTURMAÇÃO EM LOTE");
+  });
+
+  it("descreve listas, botões e scripts sem nomes nem códigos", () => {
+    const mapa = mapearPagina({ status: 200, url: "/Academico/Relatorios/Aluno/MaterialEscrituracao.asp", html: MATERIAL_ESCRITURACAO });
+    expect(mapa.listas).toEqual([
+      { nome: "nr_AnoLetivo", opcoes: 2, exemplos: ["2026 = 2026", "2025 = 2025"], aoMudar: null },
+      {
+        nome: "cd_Turma",
+        opcoes: 3,
+        exemplos: ["Selecione = (vazio)", "1º ANO A - MANHÃ = ######", "2º ANO B - TARDE = ######"],
+        aoMudar: "carregaOferta(this.value)",
+      },
+      { nome: "cd_Oferta", opcoes: 2, exemplos: ["MATEMÁTICA - [nome] = ######", "LÍNGUA PORTUGUESA - [nome] = ######"], aoMudar: null },
+    ]);
+    expect(mapa.botoes).toEqual([
+      { texto: "Gerar PDF", acao: "gerar('pdf')" },
+      { texto: "Exportar XLS", acao: "gerar('xls')" },
+      { texto: "Pesquisar", acao: "envia o formulário" },
+    ]);
+    expect(mapa.scripts).toEqual({ externos: ["/Academico/js/funcoes.js"], funcoes: ["carregaOferta", "gerar"], ajax: true });
+    expect(mapa.formularios[0]?.campos).toEqual([
+      "acao: hidden = listar",
+      "cd_Escola: hidden",
+      "nr_AnoLetivo: select (2 opções)",
+      "cd_Turma: select (3 opções)",
+      "cd_Oferta: select (2 opções)",
+    ]);
+    expect(mapa.links.map((l) => l.caminho)).toEqual(
+      expect.arrayContaining([
+        "/Academico/Relatorios/Aluno/ajax/ofertas.asp?cd_turma=",
+        "/Academico/Relatorios/Aluno/MaterialEscrituracaoImprimir.asp?formato=",
+      ]),
+    );
+
+    const texto = mapaComoTexto([mapa]);
+    expect(texto).not.toMatch(/JOSÉ|SILVA|MARIA|SOUZA|123456|987654|23456789/);
+    expect(texto).toContain("Lista cd_Turma (3 opções) · ao mudar: carregaOferta(this.value)");
+    expect(texto).toContain("- Exportar XLS → gerar('xls')");
+    expect(texto).toContain("Scripts: (usa AJAX)");
+  });
+
+  it("abre páginas pelo endereço digitado, só no SIGE", () => {
+    expect(caminhoDigitado(" https://sige.seduc.ce.gov.br/Academico/Relatorios/Aluno/MaterialEscrituracao.asp ")).toBe(
+      "/Academico/Relatorios/Aluno/MaterialEscrituracao.asp",
+    );
+    expect(caminhoDigitado("/Academico/index.asp?tp=A")).toBe("/Academico/index.asp?tp=A");
+    expect(caminhoDigitado("Academico/index.asp")).toBe("/Academico/index.asp");
+    expect(() => caminhoDigitado("")).toThrow(/Digite/);
+    expect(() => caminhoDigitado("https://golpe.example/Academico/index.asp")).toThrow(/só dá para abrir páginas do SIGE/i);
+    expect(() => caminhoDigitado("https://sige.seduc.ce.gov.br/sair.asp")).toThrow(/Sair/);
+    expect(() => caminhoDigitado("https://usuario:senha@sige.seduc.ce.gov.br/x.asp")).toThrow(/inválido/);
+  });
+
+  it("mostra o usuário mascarado", () => {
+    expect(usuarioMascarado("12345678901")).toBe("••••••••901");
+    expect(usuarioMascarado("ana")).toBe("ana");
   });
 });

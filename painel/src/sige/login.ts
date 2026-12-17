@@ -12,6 +12,13 @@ export type Rede = "estado" | "municipio";
 export const CODIGO_REDE: Record<Rede, string> = { estado: "1", municipio: "33" };
 export const ROTULO_REDE: Record<Rede, string> = { estado: "Estado", municipio: "Município" };
 
+/** Usuário do SIGE para exibir na tela (muitas vezes é o CPF): só os 3 últimos caracteres. */
+export function usuarioMascarado(usuario: string): string {
+  const u = usuario.trim();
+  if (u.length <= 4) return u;
+  return "•".repeat(u.length - 3) + u.slice(-3);
+}
+
 export interface Credenciais {
   usuario: string;
   senha: string;

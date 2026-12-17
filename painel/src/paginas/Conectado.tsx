@@ -1,12 +1,12 @@
 import { ArrowRight, Check, ClipboardCopy, ExternalLink, FileText, Link2, PlayCircle, PlugZap } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 
-import { Aviso, Botao, CabecalhoPagina, CaixaErro, Cartao, Etiqueta } from "../componentes/ui";
+import { Aviso, Botao, CabecalhoPagina, CaixaErro, Campo, Cartao, Entrada as CampoTexto, Etiqueta } from "../componentes/ui";
 import { useSessao } from "../estado/Sessao";
 import { ErroSige } from "../sige/cliente";
-import { ROTULO_REDE } from "../sige/login";
-import { mapaComoTexto, mapearPagina, type LinkMapa } from "../sige/mapa";
+import { ROTULO_REDE, usuarioMascarado } from "../sige/login";
+import { caminhoDigitado, mapaComoTexto, mapearPagina, type LinkMapa } from "../sige/mapa";
 import { pareceSessaoExpirada, verificarPagina } from "../sige/paginas";
 
 export function Conectado() {
@@ -15,18 +15,20 @@ export function Conectado() {
   const [abrindo, setAbrindo] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [copiado, setCopiado] = useState(false);
+  const [textoManual, setTextoManual] = useState<string | null>(null); // quando o navegador não deixa copiar
+  const [endereco, setEndereco] = useState("");
 
   const mapas = useMemo(() => (sige ? sige.paginas.map(mapearPagina) : []), [sige]);
   if (!sige) return null;
   const atual = mapas.at(-1);
   const paginaAtual = sige.paginas.at(-1);
 
-  async function abrir(link: LinkMapa) {
-    if (!sige || !link.caminho || abrindo) return;
+  async function abrir(caminho: string | null) {
+    if (!sige || !caminho || abrindo) return;
     setErro(null);
-    setAbrindo(link.caminho);
+    setAbrindo(caminho);
     try {
-      const pagina = await sige.cliente.pedir({ metodo: "GET", caminho: link.caminho, referencia: paginaAtual?.url });
+      const pagina = await sige.cliente.pedir({ metodo: "GET", caminho, referencia: paginaAtual?.url });
       verificarPagina(pagina);
       if (pareceSessaoExpirada(pagina)) {
         sair("A sessão do SIGE expirou. Entre de novo para continuar.");
@@ -35,6 +37,7 @@ export function Conectado() {
       }
       abrirPaginaSige(pagina);
       setCopiado(false);
+      setTextoManual(null);
     } catch (e) {
       setErro(e instanceof ErroSige || e instanceof Error ? e.message : "Não foi possível abrir a página.");
     } finally {
@@ -42,12 +45,25 @@ export function Conectado() {
     }
   }
 
-  async function copiar() {
+  function abrirEndereco(e: FormEvent) {
+    e.preventDefault();
+    let caminho: string;
     try {
-      await navigator.clipboard.writeText(mapaComoTexto(mapas));
+      caminho = caminhoDigitado(endereco);
+    } catch (falha) {
+      setErro(falha instanceof Error ? falha.message : "Endereço inválido.");
+      return;
+    }
+    void abrir(caminho);
+  }
+
+  async function copiar() {
+    const texto = mapaComoTexto(mapas);
+    try {
+      await navigator.clipboard.writeText(texto);
       setCopiado(true);
     } catch {
-      setErro("O navegador não deixou copiar. Selecione o texto do mapa e copie com Ctrl+C.");
+      setTextoManual(texto);
     }
   }
 
@@ -56,7 +72,7 @@ export function Conectado() {
       <span className="min-w-40 font-medium text-tinta">{l.texto}</span>
       <code className="flex-1 break-all text-xs text-tinta-2">{l.destino}</code>
       {l.caminho ? (
-        <Botao tamanho="sm" variante="secundario" icone={ExternalLink} carregando={abrindo === l.caminho} onClick={() => void abrir(l)}>
+        <Botao tamanho="sm" variante="secundario" icone={ExternalLink} carregando={abrindo === l.caminho} onClick={() => void abrir(l.caminho)}>
           Abrir
         </Botao>
       ) : (
@@ -71,7 +87,7 @@ export function Conectado() {
         titulo="Conectado ao SIGE"
         subtitulo={
           <>
-            Usuário <strong className="text-tinta">{sige.usuario}</strong> · {ROTULO_REDE[sige.rede]} · desde{" "}
+            Usuário <strong className="text-tinta">{usuarioMascarado(sige.usuario)}</strong> · {ROTULO_REDE[sige.rede]} · desde{" "}
             {sige.conectadoEm.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
           </>
         }
@@ -106,6 +122,22 @@ export function Conectado() {
           </Botao>
         }
       >
+        {textoManual !== null && (
+          <div className="mb-4">
+            <label htmlFor="mapa-manual" className="mb-1 block text-sm text-tinta-2">
+              O navegador não deixou copiar sozinho. Clique no texto abaixo, aperte <kbd>Ctrl</kbd>+<kbd>A</kbd> e depois{" "}
+              <kbd>Ctrl</kbd>+<kbd>C</kbd>.
+            </label>
+            <textarea
+              id="mapa-manual"
+              readOnly
+              rows={10}
+              value={textoManual}
+              onFocus={(e) => e.currentTarget.select()}
+              className="w-full rounded-lg border border-grade bg-white p-2 font-mono text-xs text-tinta"
+            />
+          </div>
+        )}
         <nav aria-label="Páginas abertas" className="mb-4 flex flex-wrap items-center gap-1 text-sm">
           {mapas.map((m, i) => (
             <span key={i} className="inline-flex items-center gap-1">
@@ -126,6 +158,28 @@ export function Conectado() {
           Abra só páginas de <strong>consulta</strong> (menus, listas, relatórios). Links como “Sair” ou “Excluir” não abrem por aqui. Antes de
           enviar o texto copiado, confira se não sobrou nenhum dado pessoal.
         </p>
+        <form onSubmit={abrirEndereco} className="mb-4 flex flex-wrap items-end gap-2">
+          <Campo
+            rotulo="Abrir uma página pelo endereço"
+            dica="Cole o endereço de uma página de consulta do SIGE, como https://sige.seduc.ce.gov.br/Academico/Relatorios/Aluno/MaterialEscrituracao.asp"
+            className="min-w-72 flex-1"
+          >
+            {(p) => (
+              <CampoTexto
+                {...p}
+                value={endereco}
+                onChange={(e) => setEndereco(e.target.value)}
+                placeholder="https://sige.seduc.ce.gov.br/Academico/…"
+                maxLength={500}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            )}
+          </Campo>
+          <Botao type="submit" variante="secundario" icone={ExternalLink} carregando={abrindo !== null}>
+            Abrir
+          </Botao>
+        </form>
         {erro && <CaixaErro erro={erro} className="mb-4" />}
 
         {atual && (
@@ -160,6 +214,46 @@ export function Conectado() {
                       <p className="mt-1 text-xs text-tinta-2">Campos: {f.campos.join(" · ") || "nenhum"}</p>
                     </li>
                   ))}
+                </ul>
+              </section>
+            )}
+            {atual.listas.length > 0 && (
+              <section aria-label="Listas de escolha">
+                <h3 className="mb-1 text-sm font-semibold text-tinta">Listas de escolha</h3>
+                <ul className="flex flex-col gap-2 text-sm">
+                  {atual.listas.map((l, i) => (
+                    <li key={i} className="rounded-lg border border-grade p-3">
+                      <p className="font-medium">
+                        {l.nome} <span className="text-tinta-2">· {l.opcoes} {l.opcoes === 1 ? "opção" : "opções"}</span>
+                      </p>
+                      {l.aoMudar && <p className="mt-1 break-all text-xs text-tinta-2">Ao mudar: <code>{l.aoMudar}</code></p>}
+                      {l.exemplos.length > 0 && <p className="mt-1 text-xs text-tinta-2">{l.exemplos.join(" · ")}</p>}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {atual.botoes.length > 0 && (
+              <section aria-label="Botões">
+                <h3 className="mb-1 text-sm font-semibold text-tinta">Botões</h3>
+                <ul className="text-sm">
+                  {atual.botoes.map((b, i) => (
+                    <li key={i} className="flex flex-wrap gap-x-3 border-b border-grade py-1.5 last:border-0">
+                      <span className="min-w-40 font-medium">{b.texto}</span>
+                      <code className="flex-1 break-all text-xs text-tinta-2">{b.acao}</code>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {(atual.scripts.externos.length > 0 || atual.scripts.funcoes.length > 0) && (
+              <section aria-label="Scripts">
+                <h3 className="mb-1 text-sm font-semibold text-tinta">Scripts{atual.scripts.ajax ? " (usa AJAX)" : ""}</h3>
+                <ul className="list-disc pl-5 text-xs text-tinta-2">
+                  {atual.scripts.externos.map((s) => (
+                    <li key={s}>arquivo <code>{s}</code></li>
+                  ))}
+                  {atual.scripts.funcoes.length > 0 && <li>funções: {atual.scripts.funcoes.join(", ")}</li>}
                 </ul>
               </section>
             )}

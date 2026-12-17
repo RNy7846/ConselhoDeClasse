@@ -1,10 +1,11 @@
-// "Mapa de páginas": a estrutura de uma página do SIGE (frames, links, formulários, tabelas),
-// sem os dados. Serve para o usuário explorar o SIGE pelo painel e copiar o mapa para o
-// desenvolvedor preparar a leitura automática das turmas.
+// "Mapa de páginas": a estrutura de uma página do SIGE (frames, links, formulários, listas de
+// escolha, botões, scripts e tabelas), sem os dados. Serve para o usuário explorar o SIGE pelo
+// painel e copiar o mapa para o desenvolvedor preparar a leitura automática das turmas.
 //
 // Anonimização conservadora: números longos, datas, CPF, telefone e e-mail viram marcadores;
-// textos que parecem nome de pessoa são ocultados; valores de parâmetros de URL também
-// (só ficam nomes de parâmetro e códigos curtos). Valores de campos de formulário nunca entram.
+// textos que parecem nome de pessoa são ocultados, inteiros ou em parte ("MATEMÁTICA - [nome]");
+// valores de parâmetros de URL também (só ficam nomes de parâmetro e códigos curtos). Valores
+// digitados em campos de formulário nunca entram; das listas de escolha entram alguns exemplos.
 
 import type { PaginaSige } from "./cliente";
 import { documento, resolverCaminho } from "./paginas";
@@ -15,14 +16,31 @@ export interface LinkMapa {
   caminho: string | null; // caminho real, só para abrir pelo painel (nunca copiado)
 }
 
+export interface ListaMapa {
+  nome: string;
+  opcoes: number;
+  exemplos: string[]; // "texto = valor", anonimizados
+  aoMudar: string | null; // código do onchange, anonimizado
+}
+
+export interface BotaoMapa {
+  texto: string;
+  acao: string; // código do onclick (ou "envia o formulário"), anonimizado
+}
+
 export interface MapaPagina {
   url: string;
   titulo: string | null;
   frames: LinkMapa[];
   links: LinkMapa[];
   formularios: { nome: string | null; metodo: string; acao: string; campos: string[] }[];
+  listas: ListaMapa[];
+  botoes: BotaoMapa[];
+  scripts: { externos: string[]; funcoes: string[]; ajax: boolean };
   tabelas: { linhas: number; colunas: number; cabecalho: string[] }[];
 }
+
+const MAX_EXEMPLOS = 12;
 
 // Palavras de menus e cabeçalhos escolares: textos com elas não são nomes de pessoa.
 const VOCABULARIO = (
@@ -33,13 +51,28 @@ const VOCABULARIO = (
   "média media menu módulo modulo nome nota notas nº período periodo pesquisar professor professores quadro recuperação recuperacao " +
   "relatório relatorio relatórios relatorios rendimento resultado sair secretaria semestre senha série serie situação situacao sistema " +
   "total transferência transferencia trimestre turma turmas turno usuário usuario voltar ajuda alterar trocar selecionar selecione " +
-  "estado município municipio regular técnico tecnico ensino médio fundamental integral manhã tarde noite"
+  "estado município municipio regular técnico tecnico ensino médio fundamental integral manhã tarde noite " +
+  // relatórios e filtros do Acadêmico
+  "oferta ofertas material escrituração escrituracao letivo componente componentes curricular curriculares exportar gerar pdf xls " +
+  "excel planilha selecione todas todos opção opcao filtro buscar visualizar lista listas listagem resumo geral individual " +
+  "consolidado ficha parecer pauta registro registros carga horária horaria dependência dependencia progressão progressao parcial " +
+  "regente coordenador coordenação coordenacao diretor professora estudante estudantes séries series seriado anual sala salas " +
+  "unidade unidades escolas estadual municipal rede módulos modulos principal página pagina inicial conceito conceitos resultados " +
+  "finais lote " +
+  // componentes curriculares (para "LÍNGUA PORTUGUESA" não parecer nome de pessoa)
+  "língua lingua portuguesa inglesa inglês ingles espanhol espanhola matemática matematica física fisica química quimica biologia " +
+  "história geografia filosofia sociologia arte artes educação educacao ciências ciencias redação redacao literatura projeto vida " +
+  "formação formacao cidadania estudo estudos orientado núcleo nucleo trabalho pesquisa eletiva eletivas itinerário itinerario " +
+  "aprofundamento lógica logica programação programacao informática informatica laboratório laboratorio práticas praticas tecnologia"
 ).split(" ");
 const CONECTIVOS = new Set(["de", "da", "do", "das", "dos", "e"]);
+// Artigos e preposições que não fazem parte de nomes de pessoa ("ENTURMAÇÃO EM LOTE").
+const NEUTRAS = new Set("a o as os um uma em no na nos nas por para com sem ao aos à às ou se".split(" "));
 const PERIGOSOS = /\b(sair|logout|logoff|excluir|apagar|delete|remover|encerrar|cancelar|desativar|inativar)\b/i;
 
 const semAcento = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const VOCAB_NORMALIZADO = new Set(VOCABULARIO.map(semAcento));
+const ehVocabulario = (palavra: string) => VOCAB_NORMALIZADO.has(semAcento(palavra.replace(/[^\p{L}º]/gu, "")));
 
 /** Troca dados pessoais óbvios por marcadores. */
 export function mascarar(texto: string): string {
@@ -60,13 +93,75 @@ export function pareceNome(texto: string): boolean {
   return maiusculas.length >= 2 && palavras.every((p) => /^\p{Lu}/u.test(p) || CONECTIVOS.has(p.toLowerCase()));
 }
 
+/**
+ * Oculta trechos que parecem nome de pessoa dentro de um texto maior: 2 ou mais palavras
+ * seguidas com inicial maiúscula (ligadas ou não por "de", "da"…), fora do vocabulário escolar.
+ * "MATEMÁTICA - JOSÉ DA SILVA" → "MATEMÁTICA - [nome]"; "1º ANO A - MANHÃ" fica como está.
+ */
+export function ocultarNomes(texto: string): string {
+  const partes = texto.split(/(\s+)/);
+  const saida: string[] = [];
+  let trecho: string[] = []; // palavras (e espaços) do possível nome em andamento
+  let maiusculas = 0;
+  const fechar = () => {
+    // Conectivos no fim do trecho não fazem parte do nome.
+    const pendentes: string[] = [];
+    while (trecho.length && (/^\s+$/.test(trecho.at(-1) ?? "") || CONECTIVOS.has((trecho.at(-1) ?? "").toLowerCase()))) {
+      pendentes.unshift(trecho.pop() ?? "");
+    }
+    if (maiusculas >= 2) saida.push("[nome]");
+    else saida.push(...trecho);
+    saida.push(...pendentes);
+    trecho = [];
+    maiusculas = 0;
+  };
+  for (const parte of partes) {
+    if (/^\s+$/.test(parte) || parte === "") {
+      if (trecho.length) trecho.push(parte);
+      else saida.push(parte);
+      continue;
+    }
+    if (CONECTIVOS.has(parte.toLowerCase())) {
+      // "de", "DA"…: liga partes de um nome, mas sozinho não conta como nome.
+      if (trecho.length) trecho.push(parte);
+      else saida.push(parte);
+      continue;
+    }
+    const letras = parte.replace(/[^\p{L}]/gu, "");
+    const nomeProprio =
+      /^\p{Lu}\p{L}+[.,;:]?$/u.test(parte) && letras.length >= 2 && !ehVocabulario(parte) && !NEUTRAS.has(letras.toLowerCase());
+    if (nomeProprio) {
+      trecho.push(parte);
+      maiusculas++;
+    } else {
+      if (trecho.length) fechar();
+      saida.push(parte);
+    }
+  }
+  if (trecho.length) fechar();
+  return saida.join("");
+}
+
 function textoSeguro(bruto: string, limite = 60): string {
   const texto = bruto.replace(/\s+/g, " ").trim();
   if (!texto) return "";
   if (pareceNome(texto)) return "[texto oculto: parece um nome]";
-  const mascarado = mascarar(texto);
+  const mascarado = mascarar(ocultarNomes(texto));
   return mascarado.length > limite ? `${mascarado.slice(0, limite)}…` : mascarado;
 }
+
+/** Código JavaScript curto (onclick, onchange) com textos entre aspas e números anonimizados. */
+function codigoSeguro(bruto: string, limite = 160): string {
+  const codigo = bruto
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/(["'])((?:(?!\1).){0,200})\1/g, (_, aspa: string, conteudo: string) => `${aspa}${ocultarNomes(conteudo)}${aspa}`);
+  const mascarado = mascarar(codigo);
+  return mascarado.length > limite ? `${mascarado.slice(0, limite)}…` : mascarado;
+}
+
+/** Valor curto que é só um código ("xls", "pdf", "A", "3"): pode aparecer no mapa. */
+const codigoCurto = (valor: string) => /^[A-Za-z_]{1,15}$/.test(valor) || /^\d{1,2}$/.test(valor);
 
 /** Caminho com os valores dos parâmetros ocultos (ficam só nomes e códigos curtos). */
 export function mascararCaminho(caminho: string): string {
@@ -82,8 +177,7 @@ export function mascararCaminho(caminho: string): string {
         return valor;
       }
     })();
-    const curto = /^[A-Za-z_]{1,15}$/.test(decodificado) || /^\d{1,2}$/.test(decodificado);
-    return `${nome}=${curto ? decodificado : "…"}`;
+    return `${nome}=${codigoCurto(decodificado) ? decodificado : "…"}`;
   });
   return `${limpo}?${partes.join("&")}`;
 }
@@ -143,10 +237,15 @@ export function mapearPagina(pagina: PaginaSige): MapaPagina {
     adicionar(link(a.textContent ?? a.getAttribute("alt") ?? "", a.getAttribute("href"), pagina.url));
   }
   for (const el of Array.from(doc.querySelectorAll("[onclick]"))) {
-    for (const url of urlsEmScript(el.getAttribute("onclick") ?? "")) adicionar(link(el.textContent ?? "", url, pagina.url));
+    const texto = el.textContent?.trim() || el.getAttribute("value") || el.getAttribute("alt") || el.getAttribute("title") || "";
+    for (const url of urlsEmScript(el.getAttribute("onclick") ?? "")) adicionar(link(texto, url, pagina.url));
   }
-  for (const script of Array.from(doc.querySelectorAll("script:not([src])"))) {
-    for (const url of urlsEmScript(script.textContent ?? "")) adicionar(link("(script)", url, pagina.url));
+  for (const el of Array.from(doc.querySelectorAll("[onchange]"))) {
+    for (const url of urlsEmScript(el.getAttribute("onchange") ?? "")) adicionar(link(`(ao mudar ${el.getAttribute("name") ?? "lista"})`, url, pagina.url));
+  }
+  const scriptsInline = Array.from(doc.querySelectorAll("script:not([src])")).map((s) => s.textContent ?? "");
+  for (const codigo of scriptsInline) {
+    for (const url of urlsEmScript(codigo)) adicionar(link("(script)", url, pagina.url));
   }
 
   const formularios = Array.from(doc.querySelectorAll("form")).map((f) => {
@@ -162,7 +261,9 @@ export function mapearPagina(pagina: PaginaSige): MapaPagina {
         if (!nome) return null;
         const tipo = c.tagName === "INPUT" ? (c.getAttribute("type") ?? "text").toLowerCase() : c.tagName.toLowerCase();
         const opcoes = c.tagName === "SELECT" ? ` (${c.querySelectorAll("option").length} opções)` : "";
-        return `${mascarar(nome)}: ${tipo}${opcoes}`;
+        // Campos ocultos com códigos curtos ("acao=xls") ajudam a entender o formulário.
+        const valor = tipo === "hidden" ? (c.getAttribute("value") ?? "") : "";
+        return `${mascarar(nome)}: ${tipo}${opcoes}${valor && codigoCurto(valor) ? ` = ${valor}` : ""}`;
       })
       .filter((c): c is string => c !== null);
     return {
@@ -172,6 +273,51 @@ export function mapearPagina(pagina: PaginaSige): MapaPagina {
       campos: [...new Set(campos)],
     };
   });
+
+  const listas: ListaMapa[] = Array.from(doc.querySelectorAll("select"))
+    .slice(0, 30)
+    .map((s) => {
+      const opcoes = Array.from(s.querySelectorAll("option"));
+      const exemplos = opcoes.slice(0, MAX_EXEMPLOS).map((o) => {
+        const texto = textoSeguro(o.textContent ?? "", 50) || "(vazio)";
+        const valor = o.getAttribute("value");
+        return valor === null ? texto : `${texto} = ${mascarar(valor).slice(0, 30) || "(vazio)"}`;
+      });
+      if (opcoes.length > MAX_EXEMPLOS) exemplos.push(`… e mais ${opcoes.length - MAX_EXEMPLOS}`);
+      const aoMudar = s.getAttribute("onchange");
+      return {
+        nome: mascarar(s.getAttribute("name") ?? s.getAttribute("id") ?? "(sem nome)"),
+        opcoes: opcoes.length,
+        exemplos,
+        aoMudar: aoMudar ? codigoSeguro(aoMudar) : null,
+      };
+    });
+
+  const botoes: BotaoMapa[] = Array.from(
+    doc.querySelectorAll("button, input[type='button' i], input[type='submit' i], input[type='image' i], input[type='reset' i], [onclick]"),
+  )
+    .filter((b) => b.tagName !== "A" || !b.getAttribute("href") || /^javascript:|^#/i.test(b.getAttribute("href") ?? ""))
+    .slice(0, 40)
+    .map((b) => {
+      const texto = textoSeguro(b.textContent?.trim() || b.getAttribute("value") || b.getAttribute("alt") || b.getAttribute("title") || b.getAttribute("src") || "", 40);
+      const clique = b.getAttribute("onclick") ?? (/^javascript:/i.test(b.getAttribute("href") ?? "") ? b.getAttribute("href") : null);
+      const envia = /^(submit|image)$/i.test(b.getAttribute("type") ?? (b.tagName === "BUTTON" ? "submit" : ""));
+      return { texto: texto || "(sem texto)", acao: clique ? codigoSeguro(clique) : envia ? "envia o formulário" : "(sem ação)" };
+    });
+
+  const scripts = {
+    externos: Array.from(doc.querySelectorAll("script[src]"))
+      .map((s) => {
+        try {
+          return mascararCaminho(resolverCaminho(s.getAttribute("src"), pagina.url));
+        } catch {
+          return "(outro site)";
+        }
+      })
+      .slice(0, 20),
+    funcoes: [...new Set(scriptsInline.flatMap((c) => [...c.matchAll(/function\s+([A-Za-z_$][\w$]*)/g)].map((m) => m[1] ?? "")))].slice(0, 40),
+    ajax: scriptsInline.some((c) => /XMLHttpRequest|ActiveXObject|\$\.(?:ajax|get|post)\b|\bfetch\s*\(/.test(c)),
+  };
 
   const tabelas = Array.from(doc.querySelectorAll("table"))
     .filter((t) => !t.querySelector("table")) // só tabelas "folha" (o SIGE usa tabelas para layout)
@@ -199,8 +345,31 @@ export function mapearPagina(pagina: PaginaSige): MapaPagina {
     frames,
     links,
     formularios,
+    listas,
+    botoes,
+    scripts,
     tabelas,
   };
+}
+
+/**
+ * Endereço digitado pelo usuário → caminho no SIGE ("/Academico/…"). Aceita o endereço completo
+ * (https://sige.seduc.ce.gov.br/…) ou só o caminho. Recusa outros sites e páginas perigosas.
+ */
+export function caminhoDigitado(texto: string): string {
+  const bruto = texto.trim();
+  if (!bruto) throw new Error("Digite o endereço da página do SIGE.");
+  let url: URL;
+  try {
+    url = /^https?:\/\//i.test(bruto) ? new URL(bruto) : new URL(bruto.startsWith("/") ? bruto : `/${bruto}`, "https://sige.seduc.ce.gov.br");
+  } catch {
+    throw new Error("Endereço inválido.");
+  }
+  if (url.hostname !== "sige.seduc.ce.gov.br") throw new Error("Só dá para abrir páginas do SIGE (sige.seduc.ce.gov.br).");
+  if (url.username || url.password || url.hash) throw new Error("Endereço inválido.");
+  const caminho = url.pathname + url.search;
+  if (PERIGOSOS.test(caminho)) throw new Error("Por segurança, o painel não abre páginas como “Sair” ou “Excluir”.");
+  return caminho;
 }
 
 /** Texto para copiar e enviar ao desenvolvedor (sem caminhos reais nem valores). */
@@ -212,6 +381,17 @@ export function mapaComoTexto(mapas: readonly MapaPagina[]): string {
       if (m.links.length) linhas.push("Links:", ...m.links.map((l) => `- ${l.texto} → ${l.destino}`));
       for (const f of m.formularios) {
         linhas.push(`Formulário ${f.nome ?? "(sem nome)"} ${f.metodo} → ${f.acao}`, ...f.campos.map((c) => `  - ${c}`));
+      }
+      for (const l of m.listas) {
+        linhas.push(`Lista ${l.nome} (${l.opcoes} opções)${l.aoMudar ? ` · ao mudar: ${l.aoMudar}` : ""}`, ...l.exemplos.map((e) => `  - ${e}`));
+      }
+      if (m.botoes.length) linhas.push("Botões:", ...m.botoes.map((b) => `- ${b.texto} → ${b.acao}`));
+      if (m.scripts.externos.length || m.scripts.funcoes.length || m.scripts.ajax) {
+        linhas.push(
+          `Scripts:${m.scripts.ajax ? " (usa AJAX)" : ""}`,
+          ...m.scripts.externos.map((s) => `- arquivo ${s}`),
+          ...(m.scripts.funcoes.length ? [`- funções: ${m.scripts.funcoes.join(", ")}`] : []),
+        );
       }
       for (const t of m.tabelas) {
         linhas.push(`Tabela ${t.linhas}×${t.colunas}${t.cabecalho.length ? `: ${t.cabecalho.join(" | ")}` : ""}`);
