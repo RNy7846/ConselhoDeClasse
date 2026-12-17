@@ -29,7 +29,8 @@ Escolha **um** dos caminhos.
 ### Caminho A: pelo terminal (recomendado)
 
 1. Abra `intermediario/wrangler.toml` e troque o endereço em `ORIGENS_PERMITIDAS` pelo do seu
-   site, **só a origem**, sem o nome do repositório e sem barra no final:
+   site, **só a origem**, em **letras minúsculas** (o navegador sempre envia assim), sem o nome
+   do repositório e sem barra no final:
 
    ```toml
    ORIGENS_PERMITIDAS = "https://escola-exemplo.github.io"

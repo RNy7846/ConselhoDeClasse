@@ -20,6 +20,11 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    # Versões novas principais (ex.: Vite 7 → 8) costumam exigir ajustes no código e em outros
+    # pacotes ao mesmo tempo; essas são feitas à mão, testando tudo junto.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       painel:
         update-types: [minor, patch]
@@ -30,6 +35,11 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # Versões novas principais (ex.: Vite 7 → 8) costumam exigir ajustes no código e em outros
+    # pacotes ao mesmo tempo; essas são feitas à mão, testando tudo junto.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       intermediario:
         update-types: [minor, patch]

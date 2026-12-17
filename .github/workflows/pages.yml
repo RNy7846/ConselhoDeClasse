@@ -6,6 +6,9 @@
 # do repositório VITE_INTERMEDIARIO_URL (Settings → Secrets and variables → Actions →
 # Variables). Sem ela, o site é publicado só com o modo de exemplo (login desativado).
 #
+# Em pull requests (inclusive os do Dependabot) roda tudo, menos a publicação: só aceite o
+# merge quando "Testes e build do painel" e "Testes do intermediário" estiverem verdes.
+#
 # Segurança do próprio workflow (ver SEGURANCA.md):
 # - nenhuma permissão por padrão; cada job pede só o que usa;
 # - ações fixadas pelo commit (uma etiqueta "v7" poderia ser trocada por código malicioso);
@@ -17,13 +20,16 @@ name: Publicar painel
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions: {}
 
+# Em pull requests, uma execução nova cancela a anterior do mesmo PR; na main, nunca.
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: publicar-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verificar-dados:
@@ -147,12 +153,17 @@ jobs:
           echo "Site conferido."
 
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.event_name != 'pull_request'
         with:
           path: painel/dist
 
   publicar:
     name: Publicar no GitHub Pages
     needs: [construir, testar-intermediario]
+    if: github.event_name != 'pull_request'
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

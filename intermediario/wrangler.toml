@@ -10,9 +10,9 @@ preview_urls = false
 enabled = false
 
 [vars]
-# Troque pelo endereço do seu site no GitHub Pages (só https, sem caminho e sem barra no final).
+# Endereço do site no GitHub Pages: só https, em minúsculas, sem caminho e sem barra no final.
 # Não deixe localhost aqui depois de publicado.
-ORIGENS_PERMITIDAS = "https://SEU-USUARIO.github.io"
+ORIGENS_PERMITIDAS = "https://rny7846.github.io"
 SIGE_BASE = "https://sige.seduc.ce.gov.br"
 
 # Limites de uso por região da Cloudflare (contagem aproximada). Impedem que alguém use o
