@@ -285,6 +285,23 @@ export function Conectado() {
                 </ul>
               </section>
             )}
+            {atual.codigo.length > 0 && (
+              <section aria-label="Código das funções">
+                <details>
+                  <summary className="cursor-pointer text-sm font-semibold text-tinta">
+                    Código das funções ({atual.codigo.length}), sem comentários e anonimizado
+                  </summary>
+                  <div className="mt-2 flex flex-col gap-2">
+                    {atual.codigo.map((c) => (
+                      <div key={c.nome}>
+                        <p className="text-xs font-medium text-tinta">{c.nome}</p>
+                        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-plano p-2 text-[11px] leading-snug text-tinta-2">{c.codigo}</pre>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              </section>
+            )}
           </div>
         )}
       </Cartao>

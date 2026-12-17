@@ -28,6 +28,11 @@ export interface BotaoMapa {
   acao: string; // código do onclick (ou "envia o formulário"), anonimizado
 }
 
+export interface CodigoFuncao {
+  nome: string;
+  codigo: string;
+}
+
 export interface MapaPagina {
   url: string;
   titulo: string | null;
@@ -37,6 +42,7 @@ export interface MapaPagina {
   listas: ListaMapa[];
   botoes: BotaoMapa[];
   scripts: { externos: string[]; lidos: number; funcoes: string[]; ajax: boolean };
+  codigo: CodigoFuncao[]; // funções que montam endereços ou respondem às listas e botões, anonimizadas
   tabelas: { linhas: number; colunas: number; cabecalho: string[] }[];
 }
 
@@ -182,6 +188,110 @@ export function mascararCaminho(caminho: string): string {
   return `${limpo}?${partes.join("&")}`;
 }
 
+// ------------------------------------------------------------------ código das funções
+const MAX_CODIGO_FUNCAO = 1500;
+const MAX_CODIGO_TOTAL = 12000;
+// Funções que montam endereços, enviam formulários ou fazem AJAX: é nelas que estão os parâmetros.
+const RELEVANTE = /\.(?:asp|aspx)\b|\.submit\s*\(|\.action\b|XMLHttpRequest|ActiveXObject|\$\.(?:ajax|get|post|getJSON)\b|\.load\s*\(|window\.open|location/i;
+const NAO_FUNCOES = new Set(["javascript", "function", "if", "for", "while", "switch", "return", "typeof", "new", "catch", "with"]);
+
+/** Posição depois da string que começa em `i` (aspas simples, duplas ou crase). */
+function fimDaString(codigo: string, i: number): number {
+  const aspa = codigo[i];
+  let j = i + 1;
+  while (j < codigo.length && codigo[j] !== aspa) {
+    if (codigo[j] === "\\") j++;
+    else if (codigo[j] === "\n" && aspa !== "`") break;
+    j++;
+  }
+  return j + 1;
+}
+
+/** Código sem comentários, respeitando as strings: comentários podem ter o nome de quem escreveu. */
+export function semComentarios(codigo: string): string {
+  let saida = "";
+  let i = 0;
+  while (i < codigo.length) {
+    const c = codigo[i];
+    if (c === '"' || c === "'" || c === "`") {
+      const fim = fimDaString(codigo, i);
+      saida += codigo.slice(i, fim);
+      i = fim;
+    } else if (c === "/" && codigo[i + 1] === "/") {
+      while (i < codigo.length && codigo[i] !== "\n") i++;
+    } else if (c === "/" && codigo[i + 1] === "*") {
+      const fim = codigo.indexOf("*/", i + 2);
+      i = fim < 0 ? codigo.length : fim + 2;
+      saida += " ";
+    } else {
+      saida += c;
+      i++;
+    }
+  }
+  return saida;
+}
+
+/** Posição da chave que fecha a que abre em `abre` (ignora chaves dentro de strings). */
+function chaveQueFecha(codigo: string, abre: number): number {
+  let nivel = 0;
+  let i = abre;
+  while (i < codigo.length) {
+    const c = codigo[i];
+    if (c === '"' || c === "'" || c === "`") {
+      i = fimDaString(codigo, i);
+      continue;
+    }
+    if (c === "{") nivel++;
+    else if (c === "}" && --nivel === 0) return i;
+    i++;
+  }
+  return codigo.length - 1;
+}
+
+/** Funções declaradas no código (`function nome(…) { … }`), sem comentários. */
+export function funcoesDoCodigo(codigo: string): Map<string, string> {
+  const limpo = semComentarios(codigo);
+  const funcoes = new Map<string, string>();
+  for (const m of limpo.matchAll(/function\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{/g)) {
+    const nome = m[1] ?? "";
+    if (funcoes.has(nome)) continue;
+    const inicio = m.index ?? 0;
+    funcoes.set(nome, limpo.slice(inicio, chaveQueFecha(limpo, inicio + m[0].length - 1) + 1));
+  }
+  return funcoes;
+}
+
+/** Nomes de funções chamadas num trecho de código ("carregaTurma(this.value); handleOferta(this)"). */
+function chamadas(codigo: string): string[] {
+  return [...codigo.matchAll(/([A-Za-z_$][\w$]*)\s*\(/g)].map((m) => m[1] ?? "").filter((n) => n && !NAO_FUNCOES.has(n));
+}
+
+/** Código anonimizado: nomes entre aspas e no texto viram [nome]; CPF, datas e números longos são mascarados. */
+function codigoAnonimo(bruto: string): string {
+  const texto = mascarar(ocultarNomes(codigoSeguro(bruto, Number.POSITIVE_INFINITY)));
+  return texto.length > MAX_CODIGO_FUNCAO ? `${texto.slice(0, MAX_CODIGO_FUNCAO)}…` : texto;
+}
+
+/**
+ * Código das funções que interessam para automatizar a página: as chamadas pelas listas, botões e
+ * links (de qualquer script) e as do próprio HTML que montam endereços ou fazem AJAX.
+ */
+function codigoRelevante(daPagina: readonly string[], deArquivos: readonly string[], gatilhos: readonly string[]): CodigoFuncao[] {
+  const proprias = funcoesDoCodigo(daPagina.join("\n"));
+  const externas = funcoesDoCodigo(deArquivos.join("\n"));
+  const nomes = [...new Set(gatilhos.flatMap(chamadas))].filter((n) => proprias.has(n) || externas.has(n));
+  for (const [nome, codigo] of proprias) if (RELEVANTE.test(codigo)) nomes.push(nome);
+  const resultado: CodigoFuncao[] = [];
+  let total = 0;
+  for (const nome of new Set(nomes)) {
+    const codigo = codigoAnonimo(proprias.get(nome) ?? externas.get(nome) ?? "");
+    if (!codigo || total + codigo.length > MAX_CODIGO_TOTAL) continue;
+    total += codigo.length;
+    resultado.push({ nome, codigo });
+  }
+  return resultado;
+}
+
 /** Arquivo .js (o mapa lê os endereços que ele cita). */
 export function ehScript(caminho: string): boolean {
   return /\.js$/i.test(caminho.split("?", 1)[0] ?? "");
@@ -232,6 +342,7 @@ function mapearScript(pagina: PaginaSige): MapaPagina {
     listas: [],
     botoes: [],
     scripts: { externos: [], lidos: 0, funcoes: funcoesEm([pagina.html]), ajax: usaAjax([pagina.html]) },
+    codigo: codigoRelevante([pagina.html], [], []),
     tabelas: [],
   };
 }
@@ -380,6 +491,12 @@ export function mapearPagina(pagina: PaginaSige): MapaPagina {
     funcoes: funcoesEm(codigos),
     ajax: usaAjax(codigos),
   };
+  const gatilhos = Array.from(doc.querySelectorAll("[onchange], [onclick], [onload], [onsubmit], [onblur], a[href]")).flatMap((el) =>
+    ["onchange", "onclick", "onload", "onsubmit", "onblur", "href"]
+      .map((atributo) => el.getAttribute(atributo) ?? "")
+      .filter((v, i) => v && (i < 5 || /^javascript:/i.test(v))),
+  );
+  const codigo = codigoRelevante(scriptsInline, arquivos.map((a) => a.codigo), gatilhos);
 
   const tabelas = Array.from(doc.querySelectorAll("table"))
     .filter((t) => !t.querySelector("table")) // só tabelas "folha" (o SIGE usa tabelas para layout)
@@ -410,6 +527,7 @@ export function mapearPagina(pagina: PaginaSige): MapaPagina {
     listas,
     botoes,
     scripts,
+    codigo,
     tabelas,
   };
 }
@@ -458,6 +576,9 @@ export function mapaComoTexto(mapas: readonly MapaPagina[]): string {
       }
       for (const t of m.tabelas) {
         linhas.push(`Tabela ${t.linhas}×${t.colunas}${t.cabecalho.length ? `: ${t.cabecalho.join(" | ")}` : ""}`);
+      }
+      if (m.codigo.length) {
+        linhas.push("Código das funções (sem comentários, anonimizado):", ...m.codigo.map((c) => `### ${c.nome}\n${c.codigo}`));
       }
       return linhas.join("\n");
     })

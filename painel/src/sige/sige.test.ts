@@ -4,7 +4,19 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ClienteSige, ErroSige, decodificar } from "./cliente";
 import { entrarNoSige, usuarioMascarado, type Credenciais } from "./login";
-import { caminhoDigitado, ehScript, mapaComoTexto, mapearPagina, mascarar, mascararCaminho, ocultarNomes, pareceNome, scriptsDaPagina } from "./mapa";
+import {
+  caminhoDigitado,
+  ehScript,
+  funcoesDoCodigo,
+  mapaComoTexto,
+  mapearPagina,
+  mascarar,
+  mascararCaminho,
+  ocultarNomes,
+  pareceNome,
+  scriptsDaPagina,
+  semComentarios,
+} from "./mapa";
 import { lerFormularioLogin, mensagemAlerta, pareceSessaoExpirada } from "./paginas";
 
 const MAIN = `<html><body><form name="frmAcesso" method="post"><input type="hidden" name="nrAcesso"></form>Módulos</body></html>`;
@@ -421,5 +433,74 @@ describe("mapa de telas com listas que se preenchem sozinhas", () => {
     expect(mapa.links.map((l) => l.destino)).toEqual(["/Academico/Ajax/turmas.asp?cd_oferta=…", "/Academico/Relatorios/MapaDeNotas/Ajax/disciplinas.asp?cd_turma=…"]);
     expect(mapa.scripts).toEqual({ externos: [], lidos: 0, funcoes: ["carregaTurmas", "carregaDisciplinas"], ajax: true });
     expect(mapa.formularios).toEqual([]);
+  });
+});
+
+// Tela parecida com a real: funções no próprio HTML, comentários com nome e dados que não podem vazar.
+const MAPA_NOTAS_REAL = `<html><head><title>Mapa de Notas</title>
+<script src="/js/funcoes.js"></script>
+<script>
+// Alterado por Joana Ribeiro Matos em 12/03/2019
+var cpfUsuario = '123.456.789-09';
+function carrega(escola, ano) { pesquisaOfertaItens(escola, ano); }
+function pesquisaOfertaItens(escola, ano) {
+  /* busca as ofertas da escola */
+  $.get("pesquisaOfertaItens.asp?cd_Escola=" + escola + "&nr_AnoLetivo=" + ano, function (r) { if (r) { $("#ci_ofertaitem").html(r); } });
+}
+function carregaTurma(oferta) { $("#cd_turma").load("PesquisaTurmas.asp?ci_OfertaItem=" + oferta + "&x={y}"); }
+function handleOferta(sel) { document.getElementById('ds_OfertaItem').value = sel.value; }
+function GerarRelatorios() {
+  var f = document.frmCadastro;
+  if (f.cd_turma.value == "") { alert("Selecione a Turma"); return; }
+  f.action = "mapa_notas_frame.asp?escola=23999999"; f.target = "ifrRelatorio"; f.submit();
+}
+function retira_acentos(t) { return t.replace(/[áà]/g, "a"); }
+var professorPadrao = "Carlos Eduardo Nogueira";
+</script></head><body onload="onLoad()">
+<form name="frmCadastro" method="post" action="mapa_notas_frame.asp">
+<input type="text" name="num_escOrigem" value="23999999">
+<select name="nr_AnoLetivo" onchange="javascript:carrega(document.getElementById('num_escOrigem').value,this.value);">
+<option value="2026">2026</option></select>
+<select name="ci_ofertaitem" onchange="javascript: carregaTurma(this.value); handleOferta(this);"><option value="">--- Selecione a Oferta ---</option></select>
+<a href="javascript:imprimir();">Imprimir</a>
+<input type="button" name="btnPesquisar" value="Buscar" onclick="javascript:GerarRelatorios();">
+</form></body></html>`;
+const FUNCOES_JS = `function imprimir() { window.print(); }
+function pesquisaProfessor() { window.open("/Consulta/Professor.asp"); }`;
+
+describe("código das funções no mapa", () => {
+  it("tira comentários sem estragar strings", () => {
+    expect(semComentarios(`var u = "http://x/y"; // comentário\nvar z = 1; /* outro */ var w = '/*a*/';`)).toBe(
+      `var u = "http://x/y"; \nvar z = 1;   var w = '/*a*/';`,
+    );
+  });
+
+  it("separa cada função, mesmo com chaves dentro de strings", () => {
+    const funcoes = funcoesDoCodigo(`function a() { var s = "}"; if (x) { y(); } } function b(p) { return '{'; }`);
+    expect(funcoes.get("a")).toBe(`function a() { var s = "}"; if (x) { y(); } }`);
+    expect(funcoes.get("b")).toBe(`function b(p) { return '{'; }`);
+  });
+
+  it("traz as funções das listas, botões e endereços, anonimizadas", () => {
+    const pagina = {
+      status: 200,
+      url: "/Academico/Relatorios/MapaDeNotas/mapa_notas.asp?Inc_Alt=P",
+      html: MAPA_NOTAS_REAL,
+      scripts: [{ url: "/js/funcoes.js", codigo: FUNCOES_JS }],
+    };
+    const mapa = mapearPagina(pagina);
+    const nomes = mapa.codigo.map((c) => c.nome);
+    // chamadas pelas listas, link e botão primeiro; depois as do HTML que montam endereços
+    expect(nomes).toEqual(["carrega", "carregaTurma", "handleOferta", "imprimir", "GerarRelatorios", "pesquisaOfertaItens"]);
+    expect(nomes).not.toContain("retira_acentos");
+    expect(nomes).not.toContain("pesquisaProfessor"); // do arquivo .js, mas nenhuma lista ou botão chama
+    const tudo = mapa.codigo.map((c) => c.codigo).join("\n");
+    expect(tudo).toContain('"pesquisaOfertaItens.asp?cd_Escola=" + escola + "&nr_AnoLetivo=" + ano');
+    expect(tudo).toContain('f.action = "mapa_notas_frame.asp?escola=########"');
+    expect(tudo).not.toMatch(/23999999|Joana|busca as ofertas|123\.456/);
+    const texto = mapaComoTexto([mapa]);
+    expect(texto).toContain("Código das funções (sem comentários, anonimizado):");
+    expect(texto).toContain("### GerarRelatorios");
+    expect(texto).not.toMatch(/23999999|Joana|Ribeiro|Carlos|Nogueira|123\.456\.789/);
   });
 });
