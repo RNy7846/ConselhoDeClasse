@@ -41,7 +41,8 @@ intermediario/.wrangler/
 # Dados baixados do SIGE pelo painel (nomes, notas e faltas de estudantes, LGPD).
 # O arquivo de exemplo (painel-exemplo-ficticio-*.json) é fictício e pode ser versionado.
 sige-dados*.json
-dados/
+# Só a pasta dados/ da raiz: painel/src/dados/ é código e precisa ser versionada.
+/dados/
 
 # Editor e sistema operacional
 .vscode/
