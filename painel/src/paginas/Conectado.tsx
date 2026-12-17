@@ -1,12 +1,13 @@
-import { ArrowRight, Check, ClipboardCopy, ExternalLink, FileText, Link2, PlayCircle, PlugZap } from "lucide-react";
+import { ArrowRight, Check, CircleAlert, ClipboardCopy, ExternalLink, FileText, Link2, PlayCircle, PlugZap, ScanSearch } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 
 import { Aviso, Botao, CabecalhoPagina, CaixaErro, Campo, Cartao, Entrada as CampoTexto, Etiqueta } from "../componentes/ui";
 import { useSessao } from "../estado/Sessao";
-import { ErroSige, type ScriptSige } from "../sige/cliente";
+import { ErroSige, type PaginaSige, type ScriptSige } from "../sige/cliente";
 import { ROTULO_REDE, usuarioMascarado } from "../sige/login";
-import { caminhoDigitado, ehScript, mapaComoTexto, mapearPagina, scriptsDaPagina, type LinkMapa } from "../sige/mapa";
+import { caminhoDigitado, ehScript, mapaComoTexto, mapearPagina, mascarar, scriptsDaPagina, textoSeguro, type LinkMapa } from "../sige/mapa";
+import { CAMINHO_MAPA_NOTAS, testarLeitura, testeComoTexto, type PassoTeste } from "../sige/mapaNotas";
 import { ehTelaLogin, pareceSessaoExpirada, verificarPagina } from "../sige/paginas";
 
 export function Conectado() {
@@ -17,14 +18,17 @@ export function Conectado() {
   const [copiado, setCopiado] = useState(false);
   const [textoManual, setTextoManual] = useState<string | null>(null); // quando o navegador não deixa copiar
   const [endereco, setEndereco] = useState("");
+  const [testando, setTestando] = useState(false);
+  const [passos, setPassos] = useState<PassoTeste[]>([]);
 
   const mapas = useMemo(() => (sige ? sige.paginas.map(mapearPagina) : []), [sige]);
   if (!sige) return null;
   const atual = mapas.at(-1);
   const paginaAtual = sige.paginas.at(-1);
 
-  async function abrir(caminho: string | null) {
-    if (!sige || !caminho || abrindo) return;
+  /** Abre a página (com os arquivos .js dela) e a acrescenta ao mapa. Devolve a página, ou null se não abriu. */
+  async function abrir(caminho: string | null): Promise<PaginaSige | null> {
+    if (!sige || !caminho || abrindo) return null;
     setErro(null);
     setAbrindo(caminho);
     try {
@@ -34,7 +38,7 @@ export function Conectado() {
       if (!ehScript(pagina.url) && pareceSessaoExpirada(pagina)) {
         sair("A sessão do SIGE expirou. Entre de novo para continuar.");
         navegar("/");
-        return;
+        return null;
       }
       // Os endereços das listas que se preenchem sozinhas costumam ficar nos arquivos .js da página.
       const scripts: ScriptSige[] = [];
@@ -46,13 +50,38 @@ export function Conectado() {
           // Um arquivo que não abre não impede o mapa da página.
         }
       }
-      abrirPaginaSige(scripts.length ? { ...pagina, scripts } : pagina);
+      const completa = scripts.length ? { ...pagina, scripts } : pagina;
+      abrirPaginaSige(completa);
       setCopiado(false);
       setTextoManual(null);
+      return completa;
     } catch (e) {
       setErro(e instanceof ErroSige || e instanceof Error ? e.message : "Não foi possível abrir a página.");
+      return null;
     } finally {
       setAbrindo(null);
+    }
+  }
+
+  /** Abre o Mapa de Notas e percorre ofertas, períodos, a 1ª turma e as disciplinas dela. */
+  async function testar() {
+    if (!sige || testando || abrindo) return;
+    setTestando(true);
+    setPassos([]);
+    try {
+      const pagina = await abrir(CAMINHO_MAPA_NOTAS);
+      if (!pagina) return;
+      await testarLeitura(sige.cliente, pagina, setPassos);
+    } catch (e) {
+      if (e instanceof ErroSige && e.codigo === "sessao_expirada") {
+        sair(e.message);
+        navegar("/");
+        return;
+      }
+      setErro(e instanceof Error ? e.message : "O teste da leitura falhou.");
+    } finally {
+      setTestando(false);
+      setCopiado(false);
     }
   }
 
@@ -69,7 +98,7 @@ export function Conectado() {
   }
 
   async function copiar() {
-    const texto = mapaComoTexto(mapas);
+    const texto = passos.length ? `${mapaComoTexto(mapas)}\n\n${testeComoTexto(passos)}` : mapaComoTexto(mapas);
     try {
       await navigator.clipboard.writeText(texto);
       setCopiado(true);
@@ -108,7 +137,7 @@ export function Conectado() {
       <Aviso>
         <p>
           <strong>O login funcionou.</strong> A leitura automática das turmas, notas e faltas ainda está em desenvolvimento. Por enquanto você
-          pode ver os painéis com dados de exemplo e, se quiser ajudar, copiar o mapa das páginas do SIGE abaixo para o desenvolvedor.
+          pode ver os painéis com dados de exemplo e, se quiser ajudar, testar a leitura e copiar o mapa abaixo para o desenvolvedor.
         </p>
         <div className="mt-3">
           <Botao
@@ -123,6 +152,50 @@ export function Conectado() {
           </Botao>
         </div>
       </Aviso>
+
+      <Cartao
+        titulo="Testar a leitura automática"
+        subtitulo="Abre a tela Mapa de Notas e percorre sozinho: escola e ano letivo, ofertas e períodos, turmas da 1ª oferta e disciplinas da 1ª turma. Ainda não lê notas. O resultado entra no mapa copiado, anonimizado."
+        acoes={
+          <Botao variante="primario" icone={ScanSearch} carregando={testando} disabled={abrindo !== null && !testando} onClick={() => void testar()}>
+            {testando ? "Testando…" : passos.length ? "Testar de novo" : "Testar a leitura"}
+          </Botao>
+        }
+      >
+        {passos.length === 0 ? (
+          <p className="text-sm text-tinta-2">{testando ? "Abrindo a tela Mapa de Notas…" : "Leva alguns segundos: o painel espera um pouco entre cada pedido ao SIGE."}</p>
+        ) : (
+          <ol className="flex flex-col gap-2 text-sm" aria-live="polite">
+            {passos.map((p) => (
+              <li key={p.titulo} className="flex items-start gap-2">
+                {p.erro ? (
+                  <CircleAlert className="mt-0.5 size-4 shrink-0 text-critico-texto" aria-label="Falhou" />
+                ) : (
+                  <Check className="mt-0.5 size-4 shrink-0 text-bom-texto" aria-label="Funcionou" />
+                )}
+                <div>
+                  <p className="font-medium text-tinta">
+                    {p.titulo}
+                    <span className="font-normal text-tinta-2">
+                      {p.erro ? ` · ${p.erro}` : p.opcoes.length ? ` · ${p.opcoes.length} ${p.opcoes.length === 1 ? "opção" : "opções"}` : " · ok"}
+                    </span>
+                  </p>
+                  {p.opcoes.length > 0 && (
+                    <p className="text-xs text-tinta-2">
+                      {p.opcoes
+                        .slice(0, 3)
+                        .map((o) => textoSeguro(o.texto, 40) || mascarar(o.valor))
+                        .join(" · ")}
+                      {p.opcoes.length > 3 ? " · …" : ""}
+                    </p>
+                  )}
+                </div>
+              </li>
+            ))}
+            {!testando && <li className="text-xs text-tinta-2">Pronto. Agora clique em “Copiar mapa” logo abaixo e envie o texto.</li>}
+          </ol>
+        )}
+      </Cartao>
 
       <Cartao
         titulo="Mapa das páginas do SIGE"

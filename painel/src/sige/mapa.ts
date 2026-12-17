@@ -148,7 +148,7 @@ export function ocultarNomes(texto: string): string {
   return saida.join("");
 }
 
-function textoSeguro(bruto: string, limite = 60): string {
+export function textoSeguro(bruto: string, limite = 60): string {
   const texto = bruto.replace(/\s+/g, " ").trim();
   if (!texto) return "";
   if (pareceNome(texto)) return "[texto oculto: parece um nome]";
@@ -189,8 +189,8 @@ export function mascararCaminho(caminho: string): string {
 }
 
 // ------------------------------------------------------------------ código das funções
-const MAX_CODIGO_FUNCAO = 1500;
-const MAX_CODIGO_TOTAL = 12000;
+const MAX_CODIGO_FUNCAO = 6000;
+const MAX_CODIGO_TOTAL = 24000;
 // Funções que montam endereços, enviam formulários ou fazem AJAX: é nelas que estão os parâmetros.
 const RELEVANTE = /\.(?:asp|aspx)\b|\.submit\s*\(|\.action\b|XMLHttpRequest|ActiveXObject|\$\.(?:ajax|get|post|getJSON)\b|\.load\s*\(|window\.open|location/i;
 const NAO_FUNCOES = new Set(["javascript", "function", "if", "for", "while", "switch", "return", "typeof", "new", "catch", "with"]);
@@ -267,9 +267,9 @@ function chamadas(codigo: string): string[] {
 }
 
 /** Código anonimizado: nomes entre aspas e no texto viram [nome]; CPF, datas e números longos são mascarados. */
-function codigoAnonimo(bruto: string): string {
+export function codigoAnonimo(bruto: string, limite = MAX_CODIGO_FUNCAO): string {
   const texto = mascarar(ocultarNomes(codigoSeguro(bruto, Number.POSITIVE_INFINITY)));
-  return texto.length > MAX_CODIGO_FUNCAO ? `${texto.slice(0, MAX_CODIGO_FUNCAO)}…` : texto;
+  return texto.length > limite ? `${texto.slice(0, limite)}…` : texto;
 }
 
 /**
