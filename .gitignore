@@ -48,3 +48,5 @@ dados/
 .idea/
 Thumbs.db
 .DS_Store
+.claude/
+web/.claude/
