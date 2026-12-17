@@ -5,8 +5,9 @@
 // vezes preenche campos ocultos. O painel nunca executa esse código: só lê opções e valores.
 
 import { ErroSige, type PaginaSige, type PedidoSige } from "./cliente";
-import { codigoAnonimo, mapearPagina, mascarar, mascararCaminho, textoSeguro } from "./mapa";
+import { codigoAnonimo, mapearPagina, mascarar, mascararCaminho, pareceNome, textoSeguro } from "./mapa";
 import { documento, ehTelaLogin } from "./paginas";
+import { fluxosOle, lerXls, nomeColuna, type Aba, type Celula } from "./xls";
 
 export const PASTA_MAPA_NOTAS = "/Academico/Relatorios/MapaDeNotas";
 export const CAMINHO_MAPA_NOTAS = `${PASTA_MAPA_NOTAS}/mapa_notas.asp?Inc_Alt=P`;
@@ -167,22 +168,13 @@ export function formatoDoArquivo(bytes: Uint8Array): FormatoArquivo {
   return inicio.every((b) => b === 9 || b === 10 || b === 13 || b >= 32) ? "texto" : "desconhecido";
 }
 
-/** Nomes das partes de um arquivo OLE2 ("Workbook" no Excel 97-2003, "Book" no Excel 95). Lê só o 1º setor do diretório. */
+/** Nomes das partes de um arquivo OLE2 ("Workbook" no Excel 97-2003, "Book" no Excel 95). */
 export function partesOle(bytes: Uint8Array): string[] {
-  if (formatoDoArquivo(bytes) !== "excel-binario" || bytes.length < 1024) return [];
-  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const setor = 2 ** v.getUint16(30, true);
-  if (setor !== 512 && setor !== 4096) return [];
-  const inicio = 512 + v.getUint32(48, true) * setor;
-  const nomes: string[] = [];
-  for (let e = inicio; e + 128 <= Math.min(bytes.length, inicio + setor); e += 128) {
-    const tamanho = v.getUint16(e + 64, true);
-    if (tamanho < 4 || tamanho > 64) continue;
-    let nome = "";
-    for (let i = 0; i < tamanho / 2 - 1; i++) nome += String.fromCharCode(v.getUint16(e + i * 2, true));
-    nomes.push(nome.replace(/[^\x20-\x7e]/g, "?"));
+  try {
+    return [...fluxosOle(bytes).keys()].map((nome) => nome.replace(/[^\x20-\x7e]/g, "?"));
+  } catch {
+    return [];
   }
-  return nomes;
 }
 
 /** Célula mostrada só pelo formato: números viram 9 ("7,5" → "9,9"); textos que parecem nomes ficam ocultos. */
@@ -233,11 +225,148 @@ export function formaDasTabelas(texto: string): string[] {
   return linhas;
 }
 
+const MAX_ABAS_DESCRITAS = 3;
+const MAX_LINHAS_INICIO = 16;
+const MAX_LINHAS_FIM = 4;
+const LINHAS_DE_ESTUDANTES = 2; // bastam para ver o formato; o resto fica de fora
+const MAX_COLUNAS_DESCRITAS = 120;
+const MAX_MESCLAS_DESCRITAS = 40;
+const NUMERO_EM_TEXTO = /^[-+]?[\d.,]+%?$/;
+
+const formaNumero = (n: number) => String(Number.isInteger(n) ? n : Math.round(n * 1000) / 1000).replace(/\d/g, "9");
+/** Faixa de valores de uma coluna, só por categoria: o mínimo e o máximo exatos revelariam notas. */
+function faixa(numeros: number[]): string {
+  const menor = Math.min(...numeros);
+  const maior = Math.max(...numeros);
+  if (menor < 0) return "com negativos";
+  if (maior <= 10) return "entre 0 e 10";
+  if (maior <= 100) return "entre 0 e 100";
+  return maior <= 9999 ? "até 4 dígitos" : "códigos longos";
+}
+const plural = (n: number, singular: string, varios: string) => `${n} ${n === 1 ? singular : varios}`;
+
+/**
+ * Estrutura das abas de uma planilha, sem nomes nem notas: números viram 9, textos que parecem
+ * nomes ficam ocultos e, na coluna de nomes, tudo dali para baixo também (protege nomes que
+ * escapariam do filtro). Mostra o cabeçalho, só 2 linhas de estudantes, o rodapé, as mesclas e o perfil
+ * de cada coluna (por categoria, sem valores exatos).
+ */
+export function descreverPlanilha(abas: Aba[]): string[] {
+  const saida = [`abas: ${abas.length}`];
+  abas.slice(0, MAX_ABAS_DESCRITAS).forEach((aba, n) => {
+    const grade = aba.linhas;
+    const colunas = Math.min(MAX_COLUNAS_DESCRITAS, Math.max(0, ...grade.map((l) => l.length)));
+    const primeiroNome = new Map<number, number>();
+    const nomesPorColuna = new Map<number, number>();
+    let numeros = 0;
+    let textos = 0;
+    grade.forEach((linha, li) =>
+      linha.forEach((c, ci) => {
+        if (typeof c === "number") numeros++;
+        if (typeof c !== "string" || !c.trim()) return;
+        textos++;
+        if (!pareceNome(c.replace(/\s+/g, " ").trim())) return;
+        nomesPorColuna.set(ci, (nomesPorColuna.get(ci) ?? 0) + 1);
+        if (!primeiroNome.has(ci)) primeiroNome.set(ci, li);
+      }),
+    );
+    const ocultarDesde = new Map([...primeiroNome].filter(([ci]) => (nomesPorColuna.get(ci) ?? 0) >= 2));
+    const forma = (c: Celula, li: number, ci: number): string => {
+      if (c === null) return "·";
+      if (typeof c === "boolean") return "[sim/não]";
+      if (typeof c === "number") return formaNumero(c);
+      const t = c.replace(/\s+/g, " ").trim();
+      if (!t) return "·";
+      const desde = ocultarDesde.get(ci);
+      if (desde !== undefined && li >= desde) return "[nome]";
+      if (NUMERO_EM_TEXTO.test(t)) return `"${t.replace(/\d/g, "9")}"`;
+      return textoSeguro(t, 30) || "·";
+    };
+    const mostrar = (li: number) => {
+      const linha = (grade[li] ?? []).slice(0, colunas);
+      let fim = linha.length;
+      while (fim > 0 && (linha[fim - 1] === null || linha[fim - 1] === "")) fim--;
+      return `  L${li + 1}: | ${linha.slice(0, fim).map((c, ci) => forma(c, li, ci)).join(" | ")} |`;
+    };
+
+    saida.push(
+      `aba ${n + 1} "${textoSeguro(aba.nome, 30)}": ${grade.length} linhas × ${colunas} colunas · ${numeros} números · ${textos} textos · ${aba.mesclas.length} mesclas`,
+    );
+    const mesclas = [...aba.mesclas].sort((a, b) => a.linha1 - b.linha1 || a.coluna1 - b.coluna1);
+    if (mesclas.length) {
+      const lista = mesclas
+        .slice(0, MAX_MESCLAS_DESCRITAS)
+        .map((m) => `${nomeColuna(m.coluna1)}${m.linha1 + 1}:${nomeColuna(m.coluna2)}${m.linha2 + 1}`);
+      saida.push(`  mesclas: ${lista.join(", ")}${mesclas.length > MAX_MESCLAS_DESCRITAS ? " …" : ""}`);
+    }
+    saida.push("  colunas:");
+    for (let ci = 0; ci < colunas; ci++) {
+      const valores = grade.map((l) => l[ci] ?? null);
+      const nums = valores.filter((x): x is number => typeof x === "number");
+      const txts = valores.filter((x): x is string => typeof x === "string" && x.trim() !== "");
+      if (!nums.length && !txts.length) continue;
+      const partes: string[] = [];
+      if (nums.length) {
+        const tipo = nums.every(Number.isInteger) ? "inteiro" : "com decimais";
+        partes.push(`${plural(nums.length, "número", "números")} ${tipo === "inteiro" && nums.length > 1 ? "inteiros" : tipo}, ${faixa(nums)}`);
+      }
+      const comNumero = txts.filter((t) => NUMERO_EM_TEXTO.test(t.trim())).length;
+      if (comNumero) partes.push(plural(comNumero, "texto com número", "textos com número"));
+      if (txts.length > comNumero) {
+        const desde = ocultarDesde.get(ci);
+        partes.push(`${plural(txts.length - comNumero, "texto", "textos")}${desde !== undefined ? `, nomes a partir da L${desde + 1}` : ""}`);
+      }
+      saida.push(`    ${nomeColuna(ci)}: ${partes.join(" · ")}`);
+    }
+    const cheias = grade.map((_, li) => li).filter((li) => (grade[li] ?? []).some((c) => c !== null && c !== ""));
+    const colunaNomes = [...ocultarDesde].sort((a, b) => a[1] - b[1])[0];
+    if (colunaNomes) {
+      // Com a coluna de nomes achada: cabeçalho, 2 estudantes e o que vem depois do último estudante.
+      const [ci, primeiro] = colunaNomes;
+      const temNome = (li: number) => {
+        const c = grade[li]?.[ci];
+        return typeof c === "string" && c.trim() !== "";
+      };
+      const ultimo = Math.max(...cheias.filter((li) => li >= primeiro && temNome(li)));
+      const estudantes = cheias.filter((li) => li >= primeiro && li <= ultimo);
+      saida.push("  cabeçalho:");
+      for (const li of cheias.filter((l) => l < primeiro).slice(-MAX_LINHAS_INICIO)) saida.push(mostrar(li));
+      saida.push(`  estudantes (${estudantes.length} linhas; as ${LINHAS_DE_ESTUDANTES} primeiras):`);
+      for (const li of estudantes.slice(0, LINHAS_DE_ESTUDANTES)) saida.push(mostrar(li));
+      const rodape = cheias.filter((l) => l > ultimo).slice(0, MAX_LINHAS_FIM);
+      if (rodape.length) {
+        saida.push("  rodapé:");
+        for (const li of rodape) saida.push(mostrar(li));
+      }
+    } else {
+      const inicio = cheias.slice(0, MAX_LINHAS_INICIO);
+      const fim = cheias.slice(MAX_LINHAS_INICIO).slice(-MAX_LINHAS_FIM);
+      saida.push("  primeiras linhas:");
+      for (const li of inicio) saida.push(mostrar(li));
+      if (fim.length) {
+        const omitidas = cheias.length - inicio.length - fim.length;
+        if (omitidas > 0) saida.push(`  … ${omitidas} linhas omitidas`);
+        saida.push("  últimas linhas:");
+        for (const li of fim) saida.push(mostrar(li));
+      }
+    }
+  });
+  if (abas.length > MAX_ABAS_DESCRITAS) saida.push(`… e mais ${abas.length - MAX_ABAS_DESCRITAS} abas`);
+  return saida;
+}
+
 /** Descrição anonimizada de um arquivo de relatório: formato, tamanho e estrutura. */
 export function descreverArquivo(pagina: PaginaSige, bytes: Uint8Array): string[] {
   const formato = formatoDoArquivo(bytes);
   const linhas = [`formato: ${ROTULO_FORMATO[formato]} · ${(bytes.length / 1024).toFixed(1).replace(".", ",")} KB · endereço final ${mascararCaminho(pagina.url)}`];
-  if (formato === "excel-binario") linhas.push(`partes do arquivo: ${partesOle(bytes).join(", ") || "(não li)"}`);
+  if (formato === "excel-binario") {
+    linhas.push(`partes do arquivo: ${partesOle(bytes).join(", ") || "(não li)"}`);
+    try {
+      linhas.push(...descreverPlanilha(lerXls(bytes)));
+    } catch (e) {
+      linhas.push(`não consegui ler a planilha: ${e instanceof Error ? e.message : "erro desconhecido"}`);
+    }
+  }
   if (formato === "desconhecido") linhas.push(`primeiros bytes: ${Array.from(bytes.subarray(0, 8), (b) => b.toString(16).padStart(2, "0")).join(" ")}`);
   if (formato === "html" || formato === "planilha-xml") {
     const mapa = mapearPagina({ ...pagina, scripts: [] });
@@ -334,13 +463,17 @@ export async function testarLeitura(cliente: Pedinte, pagina: PaginaSige, aoAvan
     caminhoDisciplinas(ctx, turma.valor, periodo.valor, valorCampo(turmas.campos, "cd_CursoTpMapa")),
   );
 
-  const doRelatorio = periodos?.opcoes.find((o) => /^[1-5]$/.test(o.valor)) ?? null;
-  if (!doRelatorio) return passos;
-  const pedido = { turma: turma.valor, periodo: doRelatorio.valor, semestre: valorCampo(disciplinas?.campos ?? {}, "nr_Semestre_Relatorio") || "0" };
-  const formato = await relatorio("Relatório da 1ª turma (todas as disciplinas, XLS)", caminhoRelatorio(ctx, { ...pedido, formato: "xls" }));
-  // Planilha binária ou PDF dão mais trabalho para ler: vale ver se o SIGE também gera o relatório em HTML.
-  if (formato !== "html" && formato !== "planilha-xml" && formato !== "texto") {
-    await relatorio("Relatório da 1ª turma em HTML (teste)", caminhoRelatorio(ctx, { ...pedido, formato: "html" }));
+  // Relatório de um período (1 a 5) e o de média anual (0), os dois com todas as disciplinas da turma.
+  const semestre = valorCampo(disciplinas?.campos ?? {}, "nr_Semestre_Relatorio") || "0";
+  const doPeriodo = periodos?.opcoes.find((o) => /^[1-5]$/.test(o.valor)) ?? null;
+  if (doPeriodo) {
+    await relatorio(
+      `Relatório da 1ª turma, período ${doPeriodo.valor} (XLS)`,
+      caminhoRelatorio(ctx, { turma: turma.valor, periodo: doPeriodo.valor, semestre, formato: "xls" }),
+    );
+  }
+  if (periodos?.opcoes.some((o) => o.valor === "0")) {
+    await relatorio("Relatório da 1ª turma, média anual (XLS)", caminhoRelatorio(ctx, { turma: turma.valor, periodo: "0", semestre, formato: "xls" }));
   }
   return passos;
 }

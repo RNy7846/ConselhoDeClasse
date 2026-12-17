@@ -155,7 +155,7 @@ export function Conectado() {
 
       <Cartao
         titulo="Testar a leitura automática"
-        subtitulo="Abre a tela Mapa de Notas e percorre sozinho: escola e ano letivo, ofertas e períodos, turmas da 1ª oferta, disciplinas da 1ª turma e o relatório dela. Ainda não mostra notas. O resultado entra no mapa copiado, anonimizado."
+        subtitulo="Abre a tela Mapa de Notas e percorre sozinho: escola e ano letivo, ofertas e períodos, turmas da 1ª oferta, disciplinas da 1ª turma e os relatórios dela (1º período e média anual). Ainda não mostra notas. O resultado entra no mapa copiado, anonimizado."
         acoes={
           <Botao variante="primario" icone={ScanSearch} carregando={testando} disabled={abrindo !== null && !testando} onClick={() => void testar()}>
             {testando ? "Testando…" : passos.length ? "Testar de novo" : "Testar a leitura"}
