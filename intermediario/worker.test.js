@@ -210,6 +210,24 @@ describe("validação do pedido", () => {
     }
   });
 
+  it("aceita scripts .js do SIGE, só pelos mesmos caminhos seguros", () => {
+    for (const ok of ["/Academico/js/funcoes.js", "/js/util.ajax.js", "/Academico/Relatorios/MapaDeNotas/mapa_notas.asp?Inc_Alt=P"]) {
+      expect(caminhoSeguro(ok)).toBe(ok);
+    }
+    for (const ruim of ["/js/..js", "/js/../x.js", "/js/.js", "/js/a..js", "/js/a.js/../b", "/x.json", "/x.css", "/x.exe"]) {
+      expect(caminhoSeguro(ruim)).toBeNull();
+    }
+  });
+
+  it("script .js também passa pelos bloqueios de POST e de ações", async () => {
+    const espiao = sigeFalso();
+    expect((await worker.fetch(pedido({ metodo: "POST", caminho: "/js/funcoes.js" }), ENV)).status).toBe(403);
+    expect((await worker.fetch(pedido({ metodo: "GET", caminho: "/js/salvarNotas.js" }), ENV)).status).toBe(403);
+    expect(espiao).not.toHaveBeenCalled();
+    expect((await worker.fetch(pedido({ metodo: "GET", caminho: "/Academico/js/funcoes.js" }), ENV)).status).toBe(200);
+    expect(espiao).toHaveBeenCalledTimes(1);
+  });
+
   it("referência inválida é só descartada", async () => {
     const espiao = sigeFalso();
     const r = await worker.fetch(pedido({ metodo: "GET", caminho: "/main.html", referencia: "https://malicioso.exemplo/" }), ENV);

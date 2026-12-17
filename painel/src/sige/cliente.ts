@@ -34,6 +34,13 @@ export interface PaginaSige {
   status: number; // status HTTP devolvido pelo SIGE
   url: string; // caminho final no SIGE (após redirecionamentos)
   html: string;
+  scripts?: ScriptSige[]; // arquivos .js da página, lidos só para o mapa
+}
+
+/** Arquivo .js do próprio SIGE (código estático, sem dados de estudantes). */
+export interface ScriptSige {
+  url: string;
+  codigo: string;
 }
 
 export interface PedidoSige {

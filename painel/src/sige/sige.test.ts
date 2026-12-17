@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ClienteSige, ErroSige, decodificar } from "./cliente";
 import { entrarNoSige, usuarioMascarado, type Credenciais } from "./login";
-import { caminhoDigitado, mapaComoTexto, mapearPagina, mascarar, mascararCaminho, ocultarNomes, pareceNome } from "./mapa";
+import { caminhoDigitado, ehScript, mapaComoTexto, mapearPagina, mascarar, mascararCaminho, ocultarNomes, pareceNome, scriptsDaPagina } from "./mapa";
 import { lerFormularioLogin, mensagemAlerta, pareceSessaoExpirada } from "./paginas";
 
 const MAIN = `<html><body><form name="frmAcesso" method="post"><input type="hidden" name="nrAcesso"></form>Módulos</body></html>`;
@@ -320,7 +320,7 @@ describe("mapa de páginas de relatório", () => {
       { texto: "Exportar XLS", acao: "gerar('xls')" },
       { texto: "Pesquisar", acao: "envia o formulário" },
     ]);
-    expect(mapa.scripts).toEqual({ externos: ["/Academico/js/funcoes.js"], funcoes: ["carregaOferta", "gerar"], ajax: true });
+    expect(mapa.scripts).toEqual({ externos: ["/Academico/js/funcoes.js"], lidos: 0, funcoes: ["carregaOferta", "gerar"], ajax: true });
     expect(mapa.formularios[0]?.campos).toEqual([
       "acao: hidden = listar",
       "cd_Escola: hidden",
@@ -357,5 +357,69 @@ describe("mapa de páginas de relatório", () => {
   it("mostra o usuário mascarado", () => {
     expect(usuarioMascarado("12345678901")).toBe("••••••••901");
     expect(usuarioMascarado("ana")).toBe("ana");
+  });
+});
+
+// Tela "Mapa de Notas" sintética: turmas carregadas por AJAX num arquivo .js e formato PDF ou XLS.
+const MAPA_NOTAS = `<html><head><title>Mapa de Notas</title>
+<script src="/Academico/js/jquery-1.4.2.min.js"></script>
+<script src="js/mapa_notas.js"></script>
+<script src="https://outro.exemplo/rastreio.js"></script>
+<script>function buscar() { window.open('mapa_notas_rel.asp?formato=' + formato() + '&cd_turma=' + turma()); }</script>
+</head><body><form name="frmMapa" method="post" action="mapa_notas.asp?Inc_Alt=P">
+<select name="nr_Ano"><option value="2026" selected>2026</option></select>
+<select name="cd_Oferta" onchange="carregaTurmas(this.value)"><option value="">--- Selecione a Oferta ---</option>
+<option value="4321">ENSINO MÉDIO - 1ª SÉRIE</option></select>
+<select name="cd_Turma" disabled><option value="">--- Selecione a Turma ---</option></select>
+<select name="cd_Periodo"><option value="">--- Selecione o período ---</option><option value="1">1º PERÍODO</option></select>
+<input type="radio" name="formato" value="PDF" checked> PDF <input type="radio" name="formato" value="XLS"> XLS
+<input type="button" value="Buscar" onclick="buscar()">
+</form></body></html>`;
+const MAPA_NOTAS_JS = `function carregaTurmas(oferta) {
+  $.get("/Academico/Ajax/turmas.asp?cd_oferta=" + oferta, function (r) { $("#cd_Turma").html(r); });
+}
+function carregaDisciplinas(turma) { $.get("../Ajax/disciplinas.asp?cd_turma=" + turma); }`;
+
+describe("mapa de telas com listas que se preenchem sozinhas", () => {
+  const pagina = { status: 200, url: "/Academico/Relatorios/MapaDeNotas/mapa_notas.asp?Inc_Alt=P", html: MAPA_NOTAS };
+
+  it("escolhe só os scripts do próprio SIGE, sem bibliotecas", () => {
+    expect(scriptsDaPagina(pagina)).toEqual(["/Academico/Relatorios/MapaDeNotas/js/mapa_notas.js"]);
+    expect(ehScript("/a/b.js")).toBe(true);
+    expect(ehScript("/a/b.js?v=2")).toBe(true);
+    expect(ehScript("/a/b.asp?x=.js")).toBe(false);
+    expect(scriptsDaPagina({ status: 200, url: "/js/x.js", html: MAPA_NOTAS })).toEqual([]);
+  });
+
+  it("junta os endereços dos arquivos .js e os valores das opções PDF/XLS", () => {
+    const mapa = mapearPagina({ ...pagina, scripts: [{ url: "/Academico/Relatorios/MapaDeNotas/js/mapa_notas.js", codigo: MAPA_NOTAS_JS }] });
+    expect(mapa.links).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ texto: "(script)", destino: "/Academico/Relatorios/MapaDeNotas/mapa_notas_rel.asp?formato=…" }),
+        expect.objectContaining({ texto: "(arquivo mapa_notas.js)", destino: "/Academico/Ajax/turmas.asp?cd_oferta=…" }),
+        expect.objectContaining({ texto: "(arquivo mapa_notas.js)", destino: "/Academico/Relatorios/Ajax/disciplinas.asp?cd_turma=…" }),
+      ]),
+    );
+    expect(mapa.scripts).toMatchObject({ lidos: 1, ajax: true });
+    expect(mapa.scripts.funcoes).toEqual(expect.arrayContaining(["buscar", "carregaTurmas", "carregaDisciplinas"]));
+    expect(mapa.formularios[0]?.acao).toBe("/Academico/Relatorios/MapaDeNotas/mapa_notas.asp?Inc_Alt=P");
+    expect(mapa.formularios[0]?.campos).toEqual(expect.arrayContaining(["formato: radio = PDF", "formato: radio = XLS"]));
+    const texto = mapaComoTexto([mapa]);
+    expect(texto).toContain("1 arquivo lido");
+    expect(texto).toContain("ao mudar: carregaTurmas(this.value)");
+  });
+
+  it("sem os arquivos .js, o mapa sai igual, só sem os endereços deles", () => {
+    const mapa = mapearPagina(pagina);
+    expect(mapa.scripts.lidos).toBe(0);
+    expect(mapa.links.some((l) => l.texto.startsWith("(arquivo"))).toBe(false);
+  });
+
+  it("mapeia um arquivo .js aberto pelo endereço", () => {
+    const mapa = mapearPagina({ status: 200, url: "/Academico/Relatorios/MapaDeNotas/js/mapa_notas.js", html: MAPA_NOTAS_JS });
+    // Sozinho, o arquivo não diz qual página o carrega: endereços relativos partem da pasta dele.
+    expect(mapa.links.map((l) => l.destino)).toEqual(["/Academico/Ajax/turmas.asp?cd_oferta=…", "/Academico/Relatorios/MapaDeNotas/Ajax/disciplinas.asp?cd_turma=…"]);
+    expect(mapa.scripts).toEqual({ externos: [], lidos: 0, funcoes: ["carregaTurmas", "carregaDisciplinas"], ajax: true });
+    expect(mapa.formularios).toEqual([]);
   });
 });

@@ -67,8 +67,13 @@ export const LIMITES = Object.freeze({
 const CAMINHOS_POST = new Set(["/login.asp"]);
 /** Páginas que alteram ou apagam dados nunca são abertas, nem por GET. */
 const ACOES_PROIBIDAS = /(excluir|exclusao|apagar|delet|remover|remocao|gravar|salvar)/i;
-/** Pastas e um arquivo de página opcional; consulta só com caracteres que o parser de URL não reescreve. */
-const CAMINHO_VALIDO = /^\/(?:[A-Za-z0-9_-]+\/)*(?:[A-Za-z0-9_-]+(?:\.(?:asp|aspx|htm|html))?)?(?:\?[A-Za-z0-9_.~%=&+,;:/*!()@$-]*)?$/i;
+/**
+ * Pastas e um arquivo opcional: página (.asp, .aspx, .htm, .html) ou script (.js, que o painel lê para
+ * achar os endereços usados pelas listas de escolha). Consulta só com caracteres que o parser de URL
+ * não reescreve.
+ */
+const CAMINHO_VALIDO =
+  /^\/(?:[A-Za-z0-9_-]+\/)*(?:[A-Za-z0-9_-]+(?:\.(?:asp|aspx|htm|html)|(?:\.[A-Za-z0-9_-]+)*\.js)?)?(?:\?[A-Za-z0-9_.~%=&+,;:/*!()@$-]*)?$/i;
 const NOME_CAMPO = /^[A-Za-z0-9_.[\]-]{1,100}$/;
 const CONTROLE = /[\u0000-\u001f\u007f]/;
 const CAMPO_SENHA = /senha|password|passwd|pwd/i;

@@ -36,7 +36,7 @@ export interface MapaPagina {
   formularios: { nome: string | null; metodo: string; acao: string; campos: string[] }[];
   listas: ListaMapa[];
   botoes: BotaoMapa[];
-  scripts: { externos: string[]; funcoes: string[]; ajax: boolean };
+  scripts: { externos: string[]; lidos: number; funcoes: string[]; ajax: boolean };
   tabelas: { linhas: number; colunas: number; cabecalho: string[] }[];
 }
 
@@ -182,6 +182,60 @@ export function mascararCaminho(caminho: string): string {
   return `${limpo}?${partes.join("&")}`;
 }
 
+/** Arquivo .js (o mapa lê os endereços que ele cita). */
+export function ehScript(caminho: string): boolean {
+  return /\.js$/i.test(caminho.split("?", 1)[0] ?? "");
+}
+
+// Bibliotecas conhecidas: não citam páginas do SIGE e só custariam requisições.
+const BIBLIOTECAS = /jquery|bootstrap|popper|moment|select2|datatables|fontawesome|highcharts|chart|tinymce|ckeditor|swfobject/i;
+const MAX_SCRIPTS = 6;
+
+/** Scripts externos do próprio SIGE usados pela página: caminhos reais, só para buscá-los. */
+export function scriptsDaPagina(pagina: PaginaSige): string[] {
+  if (ehScript(pagina.url)) return [];
+  const caminhos = Array.from(documento(pagina.html).querySelectorAll("script[src]")).flatMap((s) => {
+    try {
+      const caminho = resolverCaminho(s.getAttribute("src"), pagina.url);
+      return ehScript(caminho) && !BIBLIOTECAS.test(caminho) && !PERIGOSOS.test(caminho) ? [caminho] : [];
+    } catch {
+      return [];
+    }
+  });
+  return [...new Set(caminhos)].slice(0, MAX_SCRIPTS);
+}
+
+function funcoesEm(codigos: readonly string[]): string[] {
+  return [...new Set(codigos.flatMap((c) => [...c.matchAll(/function\s+([A-Za-z_$][\w$]*)/g)].map((m) => m[1] ?? "")))].slice(0, 60);
+}
+
+function usaAjax(codigos: readonly string[]): boolean {
+  return codigos.some((c) => /XMLHttpRequest|ActiveXObject|\$\.(?:ajax|get|post|getJSON)\b|\.load\s*\(|\bfetch\s*\(/.test(c));
+}
+
+function nomeArquivo(caminho: string): string {
+  return mascarar(caminho.split("?", 1)[0]?.split("/").at(-1) ?? "");
+}
+
+/** Mapa de um arquivo .js aberto sozinho: só os endereços e as funções. */
+function mapearScript(pagina: PaginaSige): MapaPagina {
+  const links = urlsEmScript(pagina.html)
+    .map((u) => link("(script)", u, pagina.url))
+    .filter((l): l is LinkMapa => l !== null)
+    .slice(0, 300);
+  return {
+    url: mascararCaminho(pagina.url),
+    titulo: null,
+    frames: [],
+    links,
+    formularios: [],
+    listas: [],
+    botoes: [],
+    scripts: { externos: [], lidos: 0, funcoes: funcoesEm([pagina.html]), ajax: usaAjax([pagina.html]) },
+    tabelas: [],
+  };
+}
+
 /** URLs de páginas citadas em JavaScript (location.href = '…', window.open('…'), Acesso('…')…). */
 function urlsEmScript(codigo: string): string[] {
   const achados = codigo.matchAll(/["']([^"'\s<>]*?\.(?:asp|aspx|htm|html|php)(?:\?[^"'\s<>]*)?)["']/gi);
@@ -218,6 +272,7 @@ function link(texto: string, href: string | null, paginaAtual: string): LinkMapa
 }
 
 export function mapearPagina(pagina: PaginaSige): MapaPagina {
+  if (ehScript(pagina.url)) return mapearScript(pagina);
   const doc = documento(pagina.html);
   const frames = Array.from(doc.querySelectorAll("frame, iframe"))
     .map((f) => link(f.getAttribute("name") ?? "(frame)", f.getAttribute("src"), pagina.url))
@@ -247,6 +302,11 @@ export function mapearPagina(pagina: PaginaSige): MapaPagina {
   for (const codigo of scriptsInline) {
     for (const url of urlsEmScript(codigo)) adicionar(link("(script)", url, pagina.url));
   }
+  // Endereços citados nos arquivos .js valem a partir da página que os carrega.
+  const arquivos = pagina.scripts ?? [];
+  for (const arquivo of arquivos) {
+    for (const url of urlsEmScript(arquivo.codigo)) adicionar(link(`(arquivo ${nomeArquivo(arquivo.url)})`, url, pagina.url));
+  }
 
   const formularios = Array.from(doc.querySelectorAll("form")).map((f) => {
     let acao: string;
@@ -261,8 +321,8 @@ export function mapearPagina(pagina: PaginaSige): MapaPagina {
         if (!nome) return null;
         const tipo = c.tagName === "INPUT" ? (c.getAttribute("type") ?? "text").toLowerCase() : c.tagName.toLowerCase();
         const opcoes = c.tagName === "SELECT" ? ` (${c.querySelectorAll("option").length} opções)` : "";
-        // Campos ocultos com códigos curtos ("acao=xls") ajudam a entender o formulário.
-        const valor = tipo === "hidden" ? (c.getAttribute("value") ?? "") : "";
+        // Códigos curtos de campos ocultos e de opções ("acao=xls", formato PDF ou XLS) ajudam a entender o formulário.
+        const valor = /^(hidden|radio|checkbox)$/.test(tipo) ? (c.getAttribute("value") ?? "") : "";
         return `${mascarar(nome)}: ${tipo}${opcoes}${valor && codigoCurto(valor) ? ` = ${valor}` : ""}`;
       })
       .filter((c): c is string => c !== null);
@@ -305,7 +365,9 @@ export function mapearPagina(pagina: PaginaSige): MapaPagina {
       return { texto: texto || "(sem texto)", acao: clique ? codigoSeguro(clique) : envia ? "envia o formulário" : "(sem ação)" };
     });
 
+  const codigos = [...scriptsInline, ...arquivos.map((a) => a.codigo)];
   const scripts = {
+    lidos: arquivos.length,
     externos: Array.from(doc.querySelectorAll("script[src]"))
       .map((s) => {
         try {
@@ -315,8 +377,8 @@ export function mapearPagina(pagina: PaginaSige): MapaPagina {
         }
       })
       .slice(0, 20),
-    funcoes: [...new Set(scriptsInline.flatMap((c) => [...c.matchAll(/function\s+([A-Za-z_$][\w$]*)/g)].map((m) => m[1] ?? "")))].slice(0, 40),
-    ajax: scriptsInline.some((c) => /XMLHttpRequest|ActiveXObject|\$\.(?:ajax|get|post)\b|\bfetch\s*\(/.test(c)),
+    funcoes: funcoesEm(codigos),
+    ajax: usaAjax(codigos),
   };
 
   const tabelas = Array.from(doc.querySelectorAll("table"))
@@ -390,6 +452,7 @@ export function mapaComoTexto(mapas: readonly MapaPagina[]): string {
         linhas.push(
           `Scripts:${m.scripts.ajax ? " (usa AJAX)" : ""}`,
           ...m.scripts.externos.map((s) => `- arquivo ${s}`),
+          ...(m.scripts.lidos ? [`- ${m.scripts.lidos === 1 ? "1 arquivo lido" : `${m.scripts.lidos} arquivos lidos`} (endereços em Links)`] : []),
           ...(m.scripts.funcoes.length ? [`- funções: ${m.scripts.funcoes.join(", ")}`] : []),
         );
       }

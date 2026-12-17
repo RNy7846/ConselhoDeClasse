@@ -4,10 +4,10 @@ import { useNavigate } from "react-router";
 
 import { Aviso, Botao, CabecalhoPagina, CaixaErro, Campo, Cartao, Entrada as CampoTexto, Etiqueta } from "../componentes/ui";
 import { useSessao } from "../estado/Sessao";
-import { ErroSige } from "../sige/cliente";
+import { ErroSige, type ScriptSige } from "../sige/cliente";
 import { ROTULO_REDE, usuarioMascarado } from "../sige/login";
-import { caminhoDigitado, mapaComoTexto, mapearPagina, type LinkMapa } from "../sige/mapa";
-import { pareceSessaoExpirada, verificarPagina } from "../sige/paginas";
+import { caminhoDigitado, ehScript, mapaComoTexto, mapearPagina, scriptsDaPagina, type LinkMapa } from "../sige/mapa";
+import { ehTelaLogin, pareceSessaoExpirada, verificarPagina } from "../sige/paginas";
 
 export function Conectado() {
   const { sige, abrirExemplo, abrirPaginaSige, voltarPaginaSige, sair } = useSessao();
@@ -30,12 +30,23 @@ export function Conectado() {
     try {
       const pagina = await sige.cliente.pedir({ metodo: "GET", caminho, referencia: paginaAtual?.url });
       verificarPagina(pagina);
-      if (pareceSessaoExpirada(pagina)) {
+      // Um .js pode citar a tela de login sem que a sessão tenha caído; sessão expirada redireciona para uma página.
+      if (!ehScript(pagina.url) && pareceSessaoExpirada(pagina)) {
         sair("A sessão do SIGE expirou. Entre de novo para continuar.");
         navegar("/");
         return;
       }
-      abrirPaginaSige(pagina);
+      // Os endereços das listas que se preenchem sozinhas costumam ficar nos arquivos .js da página.
+      const scripts: ScriptSige[] = [];
+      for (const caminhoScript of scriptsDaPagina(pagina)) {
+        try {
+          const js = await sige.cliente.pedir({ metodo: "GET", caminho: caminhoScript, referencia: pagina.url });
+          if (js.status === 200 && ehScript(js.url) && !ehTelaLogin(js.html)) scripts.push({ url: js.url, codigo: js.html });
+        } catch {
+          // Um arquivo que não abre não impede o mapa da página.
+        }
+      }
+      abrirPaginaSige(scripts.length ? { ...pagina, scripts } : pagina);
       setCopiado(false);
       setTextoManual(null);
     } catch (e) {
@@ -246,13 +257,18 @@ export function Conectado() {
                 </ul>
               </section>
             )}
-            {(atual.scripts.externos.length > 0 || atual.scripts.funcoes.length > 0) && (
+            {(atual.scripts.externos.length > 0 || atual.scripts.funcoes.length > 0 || atual.scripts.ajax) && (
               <section aria-label="Scripts">
                 <h3 className="mb-1 text-sm font-semibold text-tinta">Scripts{atual.scripts.ajax ? " (usa AJAX)" : ""}</h3>
                 <ul className="list-disc pl-5 text-xs text-tinta-2">
                   {atual.scripts.externos.map((s) => (
                     <li key={s}>arquivo <code>{s}</code></li>
                   ))}
+                  {atual.scripts.lidos > 0 && (
+                    <li>
+                      {atual.scripts.lidos === 1 ? "1 arquivo lido" : `${atual.scripts.lidos} arquivos lidos`}: os endereços que eles usam estão em Links
+                    </li>
+                  )}
                   {atual.scripts.funcoes.length > 0 && <li>funções: {atual.scripts.funcoes.join(", ")}</li>}
                 </ul>
               </section>
