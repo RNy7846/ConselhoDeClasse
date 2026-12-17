@@ -1,6 +1,5 @@
 import { ArrowDownRight, ArrowUpRight, CalendarCheck, CalendarDays, Sigma, Users } from "lucide-react";
 import type { ReactNode } from "react";
-import { Link } from "react-router";
 
 import type { Parametros } from "../analise/motor";
 import { motivoCurto, narrativaTurma } from "../analise/textos";
@@ -8,17 +7,8 @@ import { DESCRICAO_GRUPO, GRUPOS, LIMIAR_DIFICULDADE_COLETIVA, LIMIAR_FALTAS_RES
 import { SERIE } from "../lib/cores";
 import { nota, pct, variacao } from "../lib/formato";
 import { BarraGrupos, CelulaNota, FrequenciaTurmaGrafico, LegendaNotas, MediaTurmaGrafico } from "./graficos";
+import { NomeAluno, TabelaRanking, explicacaoRanking } from "./Ranking";
 import { BadgeGrupo, Cartao, Etiqueta, IconeSemaforo, Indicador, cx } from "./ui";
-
-/** Link para o relatório (na impressão vira texto). Endereços usam posições, nunca matrícula ou nome. */
-function NomeAluno({ a, t, indiceTurma, impressao }: { a: AnaliseAluno; t: AnaliseTurma; indiceTurma: number; impressao: boolean }) {
-  if (impressao) return <span className="font-medium text-tinta">{a.nome}</span>;
-  return (
-    <Link to={`/turmas/${indiceTurma}/alunos/${t.turma.alunos.indexOf(a.aluno)}`} className="font-medium text-marca-700 hover:underline">
-      {a.nome}
-    </Link>
-  );
-}
 
 /** Faltas que ainda cabem no limite do ano; negativo = limite já ultrapassado. */
 function TextoRestantes({ restantes }: { restantes: number }) {
@@ -68,7 +58,7 @@ export function RetratoTurma({
         </div>
       </Cartao>
 
-      <Cartao titulo="Como a turma está" subtitulo="Grupos para planejar o acompanhamento. Dentro de cada grupo, os nomes estão em ordem alfabética (não é ranking).">
+      <Cartao titulo="Como a turma está" subtitulo="Grupos para planejar o acompanhamento. Dentro de cada grupo, os nomes estão em ordem alfabética; a ordem da pior para a melhor situação está no ranking logo abaixo.">
         <BarraGrupos grupos={t.grupos} semDados={t.semDados.length} />
         <div className="mt-5 grid gap-4 md:grid-cols-3 print:grid-cols-3">
           {GRUPOS.map((g) => (
@@ -95,6 +85,15 @@ export function RetratoTurma({
             </section>
           ))}
         </div>
+      </Cartao>
+
+      <Cartao titulo="Ranking: da pior para a melhor situação" subtitulo={explicacaoRanking()} semPadding>
+        <TabelaRanking
+          itens={t.ranking.map((a) => ({ a, t, indiceTurma }))}
+          params={params}
+          impressao={impressao}
+          legenda={`Estudantes de ${t.turma.nome}, da pior para a melhor situação`}
+        />
       </Cartao>
 
       <Cartao

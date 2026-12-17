@@ -1,4 +1,4 @@
-import { Download, GraduationCap, LogOut, PlugZap, SlidersHorizontal, Users } from "lucide-react";
+import { Download, GraduationCap, ListOrdered, LogOut, PlugZap, SlidersHorizontal, Users } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 
@@ -57,6 +57,11 @@ export function Layout() {
             {dados && (
               <NavLink to="/turmas" className={classeNav}>
                 <Users className="size-4" aria-hidden /> Turmas
+              </NavLink>
+            )}
+            {dados && (
+              <NavLink to="/ranking" className={classeNav}>
+                <ListOrdered className="size-4" aria-hidden /> Ranking
               </NavLink>
             )}
             {sige && (

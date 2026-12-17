@@ -8,6 +8,7 @@ import { Conectado } from "./paginas/Conectado";
 import { Entrada } from "./paginas/Entrada";
 import { ImpressaoTurma } from "./paginas/ImpressaoTurma";
 import { NaoEncontrado } from "./paginas/NaoEncontrado";
+import { RankingEscola } from "./paginas/RankingEscola";
 import { Turma } from "./paginas/Turma";
 import { Turmas } from "./paginas/Turmas";
 
@@ -39,6 +40,14 @@ export function App() {
           element={
             <ComDados>
               <Turmas />
+            </ComDados>
+          }
+        />
+        <Route
+          path="ranking"
+          element={
+            <ComDados>
+              <RankingEscola />
             </ComDados>
           }
         />

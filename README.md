@@ -32,9 +32,14 @@ Navegador (GitHub Pages)  ──►  intermediario/ (Cloudflare Worker)  ──�
 
 - **Entrada:** login com usuário e senha do SIGE (Estado ou Município), modo de exemplo com seis
   turmas fictícias ou abertura de um JSON baixado antes. Aviso claro de que não é o SIGE oficial.
-- **Retrato da turma:** narrativa, grupos sem ranking ("Precisa de apoio", "Em atenção",
-  "No caminho certo") com o motivo de cada estudante, disciplinas com dificuldade coletiva,
-  evolução de média e frequência, quem caiu ou melhorou, limite de faltas, quadro de médias.
+- **Retrato da turma:** narrativa, grupos ("Precisa de apoio", "Em atenção", "No caminho certo")
+  com o motivo de cada estudante, ranking da pior para a melhor situação, disciplinas com
+  dificuldade coletiva, evolução de média e frequência, quem caiu ou melhorou, limite de faltas,
+  quadro de médias.
+- **Ranking da escola:** todos os estudantes de todas as turmas, da pior para a melhor situação.
+  A ordem segue o grupo e, dentro dele, frequência geral abaixo da mínima, número de disciplinas
+  críticas, número de disciplinas no limite, média geral e frequência geral. Serve para priorizar
+  o acompanhamento e não deve ser mostrado aos estudantes.
 - **Como se saiu (por estudante):** narrativa, boletim com cores em relação à média mínima,
   evolução comparada com a turma, quanto precisa nos próximos períodos, pontos fortes, pontos
   de atenção e sugestões.

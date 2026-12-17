@@ -4,7 +4,7 @@ import { gerarExemplo } from "../dados/exemplo";
 import type { Aluno, Periodo, Registro, Turma } from "../dados/modelo";
 import { PARAMETROS_PADRAO as P } from "./motor";
 import { listaPt, motivoCurto, narrativaAluno, narrativaTurma, plural, pontos, pontosAtencao, pontosFortes, sugestoes } from "./textos";
-import { analisarTurma, type AnaliseAluno } from "./turma";
+import { GRUPOS, analisarTurma, compararSituacao, type AnaliseAluno } from "./turma";
 
 const PERIODOS: Periodo[] = [1, 2, 3, 4].map((o) => ({ ordem: o, nome: `${o}º Bimestre`, encerrado: o <= 3 }));
 
@@ -86,6 +86,31 @@ describe("análise da turma", () => {
     expect(t.grupos.caminho).toEqual([ana]);
     expect(caio.resumo.semaforo).toBe("verde");
     expect(caio.quedasRecentes.map((q) => q.disciplina)).toEqual(["Língua Portuguesa", "Matemática"]);
+  });
+
+  it("monta o ranking da pior para a melhor situação", () => {
+    expect(t.ranking).toEqual([breno, caio, ana]); // inativos ficam de fora
+  });
+
+  it("desempata o ranking pelos critérios, nesta ordem", () => {
+    const variante = (base: AnaliseAluno, nome: string, resumo: Partial<AnaliseAluno["resumo"]>, grupo = base.grupo): AnaliseAluno => ({
+      ...base,
+      nome,
+      grupo,
+      resumo: { ...base.resumo, ...resumo },
+    });
+    const ordem = (...lista: AnaliseAluno[]) => [...lista].sort((a, b) => compararSituacao(a, b, P)).map((a) => a.nome);
+    const base = { mediaGeral: 5, frequenciaGeral: 90, disciplinasVermelho: 1, disciplinasAmarelo: 0 };
+    // frequência geral abaixo da mínima pesa mais que o número de disciplinas críticas
+    expect(ordem(variante(breno, "B", { ...base, disciplinasVermelho: 5 }), variante(breno, "A", { ...base, frequenciaGeral: 70 }))).toEqual(["A", "B"]);
+    // depois: mais disciplinas críticas, mais disciplinas no limite, menor média, menor frequência
+    expect(ordem(variante(breno, "B", base), variante(breno, "A", { ...base, disciplinasVermelho: 2 }))).toEqual(["A", "B"]);
+    expect(ordem(variante(breno, "B", base), variante(breno, "A", { ...base, disciplinasAmarelo: 1 }))).toEqual(["A", "B"]);
+    expect(ordem(variante(breno, "B", base), variante(breno, "A", { ...base, mediaGeral: 4.9 }))).toEqual(["A", "B"]);
+    expect(ordem(variante(breno, "B", base), variante(breno, "A", { ...base, frequenciaGeral: 85 }))).toEqual(["A", "B"]);
+    // empate total: ordem alfabética; sem nenhuma nota: por último
+    expect(ordem(variante(breno, "B", base), variante(breno, "A", base))).toEqual(["A", "B"]);
+    expect(ordem(variante(ana, "Sem notas", { mediaGeral: null, frequenciaGeral: null }, null), ana, breno)).toEqual([breno.nome, ana.nome, "Sem notas"]);
   });
 
   it("calcula evolução e quem caiu", () => {
@@ -175,6 +200,16 @@ describe("texto da turma", () => {
     expect(texto[3]).toBe("A disciplina com mais estudantes abaixo da média é Matemática (1 de 3).");
     expect(texto[4]).toBe("Nenhum estudante está com frequência geral abaixo da mínima ou perto dela.");
     expect(texto[5]).toBe("Do 2º para o 3º bimestre, 2 estudantes tiveram queda de 1,0 ponto ou mais na média geral e ninguém subiu o mesmo tanto.");
+  });
+
+  it("ordena o ranking do exemplo por grupo, sem perder ninguém", () => {
+    const { dados } = gerarExemplo({ agora: new Date("2026-11-20T12:00:00Z") });
+    for (const turma of dados.turmas) {
+      const analise = analisarTurma(turma, dados.periodos, P);
+      expect([...analise.ranking].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"))).toEqual(analise.alunos);
+      const pesos = analise.ranking.map((a) => (a.grupo ? GRUPOS.length - GRUPOS.indexOf(a.grupo) : 0));
+      expect(pesos).toEqual([...pesos].sort((a, b) => b - a));
+    }
   });
 
   it("aponta dificuldade coletiva no exemplo (Física do 2º B)", () => {

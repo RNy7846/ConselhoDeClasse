@@ -96,6 +96,7 @@ export interface AnaliseTurma {
   inativos: Aluno[];
   grupos: Record<Grupo, AnaliseAluno[]>;
   semDados: AnaliseAluno[];
+  ranking: AnaliseAluno[]; // da pior para a melhor situação (ver compararSituacao)
   disciplinas: DisciplinaDaTurma[]; // da maior para a menor dificuldade
   evolucao: { ordem: number; nome: string; media: number | null; frequencia: number | null }[];
   mediaGeral: number | null;
@@ -107,6 +108,44 @@ export interface AnaliseTurma {
 }
 
 const comparar = (a: string, b: string) => a.localeCompare(b, "pt-BR");
+
+/** Peso de cada grupo no ranking: maior = situação mais grave. */
+const PESO_GRUPO: Record<Grupo, number> = { apoio: 3, atencao: 2, caminho: 1 };
+
+/** Critérios do ranking, na ordem em que desempatam (texto para a tela). */
+export const CRITERIOS_RANKING: readonly string[] = [
+  "o grupo (primeiro quem precisa de apoio, depois quem está em atenção, por fim quem está no caminho certo)",
+  "frequência geral abaixo da mínima",
+  "mais disciplinas em situação crítica",
+  "mais disciplinas no limite",
+  "menor média geral",
+  "menor frequência geral",
+];
+
+/** Menor valor primeiro; sem valor (null) por último. */
+function menorPrimeiro(x: number | null, y: number | null): number {
+  if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+  return x - y;
+}
+
+/**
+ * Ordem do ranking "da pior para a melhor situação": negativo quando `a` está pior que `b`.
+ * Segue CRITERIOS_RANKING e, no empate, a ordem alfabética. Quem não tem nenhuma nota vai para o fim.
+ */
+export function compararSituacao(a: AnaliseAluno, b: AnaliseAluno, params: Parametros): number {
+  const peso = (x: AnaliseAluno) => (x.grupo ? PESO_GRUPO[x.grupo] : 0);
+  const freqBaixa = (x: AnaliseAluno) =>
+    x.resumo.frequenciaGeral !== null && x.resumo.frequenciaGeral < params.frequenciaMinima - 1e-9 ? 1 : 0;
+  return (
+    peso(b) - peso(a) ||
+    freqBaixa(b) - freqBaixa(a) ||
+    b.resumo.disciplinasVermelho - a.resumo.disciplinasVermelho ||
+    b.resumo.disciplinasAmarelo - a.resumo.disciplinasAmarelo ||
+    menorPrimeiro(a.resumo.mediaGeral, b.resumo.mediaGeral) ||
+    menorPrimeiro(a.resumo.frequenciaGeral, b.resumo.frequenciaGeral) ||
+    comparar(a.nome, b.nome)
+  );
+}
 
 /** Nomes de disciplina únicos (o motor usa o nome como chave dos motivos). */
 function nomesUnicos(disciplinas: readonly Disciplina[]): Map<string, string> {
@@ -262,6 +301,7 @@ export function analisarTurma(turma: Turma, periodos: readonly Periodo[], criter
     inativos,
     grupos,
     semDados,
+    ranking: [...alunos].sort((a, b) => compararSituacao(a, b, params)),
     disciplinas,
     evolucao,
     mediaGeral: media(alunos.map((a) => a.resumo.mediaGeral)),
