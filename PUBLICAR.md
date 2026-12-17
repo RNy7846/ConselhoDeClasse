@@ -142,11 +142,11 @@ Depois disso, cada `git push` na branch `main` publica de novo automaticamente.
 
 ## Parte 3: Primeiro acesso
 
-1. Abra o site e clique em **Ver exemplo com dados fictícios** para conferir os painéis.
+1. Abra o site e clique em **Ver um exemplo** para conferir os painéis com dados fictícios.
 2. Clique em **Sair**, escolha **Estado** ou **Município** e entre com o usuário e a senha do SIGE.
-3. Se aparecer **"Conectado ao SIGE"**, o caminho está funcionando. A leitura automática das
-   turmas ainda está em desenvolvimento. Por enquanto, a tela mostra o mapa das páginas do
-   Acadêmico, que você pode copiar (já anonimizado) para preparar essa leitura.
+3. O painel abre a lista de turmas e começa a ler as notas sozinho; cada turma aparece assim que
+   fica pronta. Se a leitura falhar, o menu **Mais → Diagnóstico do SIGE** testa o caminho passo
+   a passo e gera um texto anonimizado para enviar a quem cuida do painel.
 
 ---
 
@@ -200,7 +200,7 @@ Resumo (detalhes, arquivos e limites em [SEGURANCA.md](SEGURANCA.md)):
 | Pacotes ou ações adulterados | Sem scripts de instalação, versões com pelo menos 7 dias, auditoria e assinaturas conferidas, ações fixadas por commit e análise CodeQL. |
 | Sobrecarregar o SIGE | Uma requisição por vez, com pausa, poucas tentativas e espera crescente. O login nunca é repetido automaticamente. |
 
-**O arquivo do botão "Baixar JSON" tem nomes, notas e faltas de estudantes.** Guarde-o em local
+**O arquivo de "Mais → Baixar os dados (.json)" tem nomes, notas e faltas de estudantes.** Guarde-o em local
 seguro da escola, não envie por aplicativos de mensagem e nunca o coloque no repositório.
 
 ---

@@ -29,6 +29,8 @@ export interface ConexaoSige {
 export interface EstadoColeta extends ProgressoColeta {
   situacao: "lendo" | "pronta" | "falhou";
   erro: string | null;
+  /** Leitura de novo, com notas do SIGE já na tela: elas só são trocadas no fim. */
+  atualizando: boolean;
 }
 
 interface ValorSessao {
@@ -59,6 +61,8 @@ export function ProvedorSessao({ children }: { children: ReactNode }) {
   const [coleta, setColeta] = useState<EstadoColeta | null>(null);
   const sigeRef = useRef<ConexaoSige | null>(null);
   sigeRef.current = sige;
+  const dadosRef = useRef<DadosSige | null>(null);
+  dadosRef.current = dados;
   const geracaoColeta = useRef(0); // cada leitura nova (ou "Sair") invalida a anterior
 
   const sair = useCallback((aviso?: string) => {
@@ -76,7 +80,17 @@ export function ProvedorSessao({ children }: { children: ReactNode }) {
     async (c: ConexaoSige) => {
       const minha = ++geracaoColeta.current;
       const ativa = () => geracaoColeta.current === minha;
-      const inicial: EstadoColeta = { situacao: "lendo", etapa: "Abrindo o Mapa de Notas", feitos: 0, total: 0, turmasLidas: 0, totalTurmas: 0, erro: null };
+      const atualizando = dadosRef.current?.origem === "sige";
+      const inicial: EstadoColeta = {
+        situacao: "lendo",
+        etapa: "Abrindo o Mapa de Notas",
+        feitos: 0,
+        total: 0,
+        turmasLidas: 0,
+        totalTurmas: 0,
+        erro: null,
+        atualizando,
+      };
       let ultimo = inicial;
       setColeta(inicial);
       try {
@@ -87,9 +101,9 @@ export function ProvedorSessao({ children }: { children: ReactNode }) {
           ativa,
           aoAvancar: (progresso, parcial) => {
             if (!ativa()) return;
-            ultimo = { ...progresso, situacao: "lendo", erro: null };
+            ultimo = { ...progresso, situacao: "lendo", erro: null, atualizando };
             setColeta(ultimo);
-            if (parcial) setDados(parcial);
+            if (parcial && !atualizando) setDados(parcial);
           },
         });
         if (!ativa()) return;

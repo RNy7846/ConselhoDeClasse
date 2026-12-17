@@ -65,6 +65,7 @@ export function RelatorioAluno({
   const metas = a.disciplinas.filter(
     (d) => d.resumo.media !== null && d.resumo.media < params.mediaMinima + params.margemLimitrofe - 1e-9 && d.simulacao.periodosRestantes.length > 0,
   );
+  const comFrequencia = t.frequenciaGeral !== null; // lida do Mapa de Notas, a turma não tem faltas
   const restantes = t.periodos.filter((p) => metas[0]?.simulacao.periodosRestantes.includes(p.ordem));
 
   return (
@@ -79,14 +80,16 @@ export function RelatorioAluno({
         </div>
       </Cartao>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 print:grid-cols-4">
+      <div className={cx("grid grid-cols-2 gap-3", comFrequencia ? "lg:grid-cols-4 print:grid-cols-4" : "lg:grid-cols-3 print:grid-cols-3")}>
         <Indicador rotulo="Média geral" icone={Sigma} valor={<span className="tabular">{nota(r.mediaGeral)}</span>} detalhe={`Turma: ${nota(t.mediaGeral)} · mínima ${nota(params.mediaMinima)}`} />
-        <Indicador
-          rotulo="Frequência geral"
-          icone={CalendarCheck}
-          valor={<span className="tabular">{pct(r.frequenciaGeral)}</span>}
-          detalhe={`Turma: ${pct(t.frequenciaGeral)} · mínima ${pct(params.frequenciaMinima, 0)}`}
-        />
+        {comFrequencia && (
+          <Indicador
+            rotulo="Frequência geral"
+            icone={CalendarCheck}
+            valor={<span className="tabular">{pct(r.frequenciaGeral)}</span>}
+            detalhe={`Turma: ${pct(t.frequenciaGeral)} · mínima ${pct(params.frequenciaMinima, 0)}`}
+          />
+        )}
         <Indicador rotulo="Disciplinas abaixo da média" icone={AlertTriangle} valor={<span className="tabular">{abaixo}</span>} detalhe={`de ${comMedia} com nota`} />
         <div className="rounded-xl border border-borda bg-superficie px-4 py-3.5 shadow-xs print:shadow-none">
           <div className="text-sm text-tinta-2">Situação</div>
@@ -96,9 +99,13 @@ export function RelatorioAluno({
         </div>
       </div>
 
-      <Cartao titulo="Boletim" subtitulo="Nota de cada período (R = recuperação aplicada), média, frequência e faltas no ano." semPadding>
+      <Cartao
+        titulo="Boletim"
+        subtitulo={comFrequencia ? "Nota de cada período (R = recuperação aplicada), média, frequência e faltas no ano." : "Nota de cada período (R = recuperação aplicada) e média."}
+        semPadding
+      >
         <div className="relative overflow-x-auto">
-          <table className="w-full min-w-[720px] border-collapse text-sm print:min-w-0 print:text-[11px]">
+          <table className={cx("w-full border-collapse text-sm print:min-w-0 print:text-[11px]", comFrequencia ? "min-w-[720px]" : "min-w-[560px]")}>
             <caption className="sr-only">Boletim de {a.nome}</caption>
             <thead>
               <tr className="border-b border-grade text-left text-xs text-tinta-2">
@@ -116,12 +123,16 @@ export function RelatorioAluno({
                 <th scope="col" className="px-2 py-2 text-center font-medium">
                   Turma
                 </th>
-                <th scope="col" className="px-2 py-2 text-center font-medium">
-                  Frequência
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Faltas no ano
-                </th>
+                {comFrequencia && (
+                  <>
+                    <th scope="col" className="px-2 py-2 text-center font-medium">
+                      Frequência
+                    </th>
+                    <th scope="col" className="px-3 py-2 font-medium">
+                      Faltas no ano
+                    </th>
+                  </>
+                )}
                 <th scope="col" className="px-3 py-2 font-medium">
                   Situação
                 </th>
@@ -149,10 +160,14 @@ export function RelatorioAluno({
                   })}
                   <CelulaNota valor={d.resumo.media} params={params} forte />
                   <td className="tabular px-2 py-1.5 text-center text-tinta-2">{nota(d.mediaTurma)}</td>
-                  <td className="tabular px-2 py-1.5 text-center">{pct(d.resumo.frequencia)}</td>
-                  <td className="px-3 py-1.5">
-                    <BarraFaltas faltas={d.resumo.faltas} limite={d.resumo.limiteFaltas} restantes={d.resumo.faltasRestantes} />
-                  </td>
+                  {comFrequencia && (
+                    <>
+                      <td className="tabular px-2 py-1.5 text-center">{pct(d.resumo.frequencia)}</td>
+                      <td className="px-3 py-1.5">
+                        <BarraFaltas faltas={d.resumo.faltas} limite={d.resumo.limiteFaltas} restantes={d.resumo.faltasRestantes} />
+                      </td>
+                    </>
+                  )}
                   <td className="px-3 py-1.5">
                     <BadgeSemaforo semaforo={d.resumo.semaforo} />
                   </td>

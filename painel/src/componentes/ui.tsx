@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   CircleHelp,
   Loader2,
   OctagonAlert,
@@ -12,15 +13,16 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
+  type KeyboardEvent as EventoTecla,
   type ReactNode,
   type Ref,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from "react";
 import { Link, type LinkProps } from "react-router";
-
 
 import type { Semaforo } from "../analise/motor";
 import { ROTULO_GRUPO, TOM_GRUPO, type Grupo } from "../analise/turma";
@@ -112,6 +114,99 @@ export function Botao({
       )}
       {children}
     </button>
+  );
+}
+
+// ------------------------------------------------------------------ menu
+export interface ItemMenu {
+  rotulo: string;
+  icone?: LucideIcon;
+  aoEscolher: () => void;
+}
+
+/** Botão que abre uma lista curta de ações (setas, Home/End e Esc pelo teclado). */
+export function Menu({ rotulo, icone, itens }: { rotulo: string; icone?: LucideIcon; itens: ItemMenu[] }) {
+  const [aberto, setAberto] = useState(false);
+  const raiz = useRef<HTMLDivElement>(null);
+  const botao = useRef<HTMLButtonElement>(null);
+  const listaId = useId();
+
+  useEffect(() => {
+    if (!aberto) return;
+    raiz.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const fora = (e: PointerEvent) => {
+      if (!raiz.current?.contains(e.target as Node)) setAberto(false);
+    };
+    const tecla = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setAberto(false);
+      botao.current?.focus();
+    };
+    document.addEventListener("pointerdown", fora);
+    document.addEventListener("keydown", tecla);
+    return () => {
+      document.removeEventListener("pointerdown", fora);
+      document.removeEventListener("keydown", tecla);
+    };
+  }, [aberto]);
+
+  function mover(e: EventoTecla<HTMLDivElement>) {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const opcoes = [...(raiz.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const atual = opcoes.indexOf(document.activeElement as HTMLElement);
+    const n = opcoes.length;
+    const proximo = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (atual + (e.key === "ArrowDown" ? 1 : -1) + n) % n;
+    opcoes[proximo]?.focus();
+  }
+
+  return (
+    <div
+      ref={raiz}
+      className="relative"
+      onBlur={(e) => {
+        if (!raiz.current?.contains(e.relatedTarget as Node | null)) setAberto(false);
+      }}
+    >
+      <Botao
+        ref={botao}
+        variante="fantasma"
+        icone={icone}
+        aria-haspopup="menu"
+        aria-expanded={aberto}
+        aria-controls={aberto ? listaId : undefined}
+        onClick={() => setAberto((a) => !a)}
+      >
+        {rotulo}
+        <ChevronDown className={cx("size-4 transition-transform", aberto && "rotate-180")} aria-hidden />
+      </Botao>
+      {aberto && (
+        <div
+          id={listaId}
+          role="menu"
+          aria-label={rotulo}
+          onKeyDown={mover}
+          className="absolute right-0 z-40 mt-1 min-w-56 rounded-lg border border-borda bg-white p-1 text-tinta shadow-lg"
+        >
+          {itens.map(({ rotulo: texto, icone: Icone, aoEscolher }) => (
+            <button
+              key={texto}
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              onClick={() => {
+                setAberto(false);
+                aoEscolher();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-plano focus:bg-plano focus:outline-none"
+            >
+              {Icone && <Icone className="size-4 text-tinta-2" aria-hidden />}
+              {texto}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

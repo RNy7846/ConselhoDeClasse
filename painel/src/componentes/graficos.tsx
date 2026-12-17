@@ -94,7 +94,7 @@ export function EvolucaoAluno({ evolucao, params, largura }: { evolucao: PontoEv
                     <p className="font-semibold text-tinta">{d.nome}</p>
                     <p className="text-tinta">Estudante: {nota(d.mediaAluno)}</p>
                     <p className="text-tinta">Turma: {nota(d.mediaTurma)}</p>
-                    <p className="text-tinta-2">Frequência do estudante: {pct(d.frequenciaAluno)}</p>
+                    {d.frequenciaAluno !== null && <p className="text-tinta-2">Frequência do estudante: {pct(d.frequenciaAluno)}</p>}
                   </CaixaTooltip>
                 );
               }}

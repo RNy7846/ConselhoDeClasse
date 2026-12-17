@@ -1,8 +1,8 @@
-import { ArrowRight, Check, CircleAlert, ClipboardCopy, ExternalLink, FileText, Link2, PlugZap, RefreshCw, ScanSearch, Users } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import { ArrowRight, Check, ChevronLeft, CircleAlert, ClipboardCopy, ExternalLink, FileText, Link2, PlugZap, ScanSearch } from "lucide-react";
+import { useMemo, useState, type FormEvent } from "react";
+import { Link, useNavigate } from "react-router";
 
-import { BarraProgresso, Botao, CabecalhoPagina, CaixaErro, Campo, Cartao, Entrada as CampoTexto, Etiqueta } from "../componentes/ui";
+import { Botao, CabecalhoPagina, CaixaErro, Campo, Cartao, Entrada as CampoTexto, Etiqueta } from "../componentes/ui";
 import { useSessao } from "../estado/Sessao";
 import { ErroSige, type PaginaSige, type ScriptSige } from "../sige/cliente";
 import { ROTULO_REDE, usuarioMascarado } from "../sige/login";
@@ -10,64 +10,7 @@ import { caminhoDigitado, ehScript, mapaComoTexto, mapearPagina, mascarar, scrip
 import { CAMINHO_MAPA_NOTAS, testarLeitura, testeComoTexto, type PassoTeste } from "../sige/mapaNotas";
 import { ehTelaLogin, pareceSessaoExpirada, verificarPagina } from "../sige/paginas";
 
-/** Andamento da leitura automática das notas, que começa logo depois do login. */
-function LeituraDasNotas() {
-  const { coleta, dados, lerDeNovo } = useSessao();
-  const navegar = useNavigate();
-  if (!coleta) return null;
-  const turmas = dados?.origem === "sige" ? dados.turmas : [];
-  const estudantes = turmas.reduce((soma, t) => soma + t.alunos.length, 0);
-  const pronta = coleta.situacao === "pronta";
-  const verTurmas =
-    turmas.length > 0 ? (
-      <Botao variante={pronta ? "primario" : "secundario"} icone={Users} onClick={() => navegar("/turmas")}>
-        {pronta ? "Ver as turmas" : `Ver as turmas já lidas (${turmas.length})`}
-      </Botao>
-    ) : undefined;
-
-  if (coleta.situacao === "falhou") {
-    return (
-      <Cartao titulo="Leitura das notas" acoes={verTurmas}>
-        <CaixaErro erro={coleta.erro} aoTentar={lerDeNovo} />
-      </Cartao>
-    );
-  }
-  if (pronta) {
-    return (
-      <Cartao
-        titulo="Notas lidas do SIGE"
-        subtitulo={`${turmas.length} ${turmas.length === 1 ? "turma" : "turmas"} e ${estudantes} estudantes, de todos os períodos já iniciados.`}
-        acoes={verTurmas}
-      >
-        <p className="text-sm text-tinta-2">
-          O Mapa de Notas do SIGE traz só as notas: a frequência e o limite de faltas ficam em branco.{" "}
-          <button type="button" onClick={lerDeNovo} className="inline-flex items-center gap-1 font-medium text-marca-700 underline">
-            <RefreshCw className="size-3.5" aria-hidden /> Ler de novo
-          </button>
-        </p>
-      </Cartao>
-    );
-  }
-  const andamento = coleta.total ? (coleta.feitos * 100) / coleta.total : 0;
-  return (
-    <Cartao
-      titulo="Lendo as notas no SIGE"
-      subtitulo="O painel baixa o Mapa de Notas de cada turma e período, com uma pausa entre os pedidos para não sobrecarregar o SIGE. Cada turma aparece no painel assim que fica pronta."
-      acoes={verTurmas}
-    >
-      <div className="flex flex-col gap-2" aria-live="polite">
-        <BarraProgresso valor={andamento} rotulo="Andamento da leitura das notas" />
-        <p className="text-sm text-tinta-2">
-          {coleta.totalTurmas
-            ? `Turma ${Math.min(coleta.turmasLidas + 1, coleta.totalTurmas)} de ${coleta.totalTurmas}`
-            : "Preparando"}{" "}
-          · {coleta.etapa}
-        </p>
-      </div>
-    </Cartao>
-  );
-}
-
+/** Diagnóstico do SIGE: refaz a leitura passo a passo e mapeia páginas, para quando a leitura das notas falha. */
 export function Conectado() {
   const { sige, coleta, abrirPaginaSige, voltarPaginaSige, sair } = useSessao();
   const navegar = useNavigate();
@@ -80,12 +23,6 @@ export function Conectado() {
   const [passos, setPassos] = useState<PassoTeste[]>([]);
 
   const mapas = useMemo(() => (sige ? sige.paginas.map(mapearPagina) : []), [sige]);
-  // Terminou a leitura com esta tela aberta: vai direto para as turmas.
-  const situacaoAnterior = useRef(coleta?.situacao);
-  useEffect(() => {
-    if (situacaoAnterior.current === "lendo" && coleta?.situacao === "pronta") navegar("/turmas");
-    situacaoAnterior.current = coleta?.situacao;
-  }, [coleta?.situacao, navegar]);
   if (!sige) return null;
   const lendo = coleta?.situacao === "lendo";
   const atual = mapas.at(-1);
@@ -189,21 +126,25 @@ export function Conectado() {
   return (
     <div className="flex flex-col gap-6">
       <CabecalhoPagina
-        titulo="Conectado ao SIGE"
+        voltar={
+          <Link to="/turmas" className="inline-flex items-center gap-1 text-marca-700 hover:underline">
+            <ChevronLeft className="size-4" aria-hidden /> Turmas
+          </Link>
+        }
+        titulo="Diagnóstico do SIGE"
         subtitulo={
           <>
-            Usuário <strong className="text-tinta">{usuarioMascarado(sige.usuario)}</strong> · {ROTULO_REDE[sige.rede]} · desde{" "}
-            {sige.conectadoEm.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+            Usuário <strong className="text-tinta">{usuarioMascarado(sige.usuario)}</strong> · {ROTULO_REDE[sige.rede]} · conectado às{" "}
+            {sige.conectadoEm.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}. Só é preciso usar esta página se a leitura das
+            notas falhar.
           </>
         }
         acoes={<Etiqueta tom="bom"><PlugZap className="size-3.5" aria-hidden /> Sessão ativa nesta aba</Etiqueta>}
       />
 
-      <LeituraDasNotas />
-
       <Cartao
-        titulo="Diagnóstico da leitura"
-        subtitulo="Se a leitura das notas falhar: refaz o caminho na tela Mapa de Notas (ofertas, períodos, 1ª turma e os relatórios dela) e descreve o que o SIGE respondeu. O resultado entra no mapa copiado, anonimizado, para enviar ao desenvolvedor."
+        titulo="Testar a leitura das notas"
+        subtitulo="Refaz o caminho na tela Mapa de Notas (ofertas, períodos, 1ª turma e os relatórios dela) e descreve o que o SIGE respondeu. O resultado entra no mapa copiado, anonimizado, para enviar a quem cuida do painel."
         acoes={
           <Botao
             variante="secundario"

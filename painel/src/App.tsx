@@ -12,9 +12,13 @@ import { RankingEscola } from "./paginas/RankingEscola";
 import { Turma } from "./paginas/Turma";
 import { Turmas } from "./paginas/Turmas";
 
-function ComDados({ children }: { children: ReactNode }) {
-  const { dados } = useSessao();
-  return dados ? children : <Navigate to="/" replace />;
+/** Páginas com dados. Logo depois do login os dados ainda estão chegando: a lista de turmas mostra o
+ * andamento e as outras páginas esperam por ela. */
+function ComDados({ children, aceitaLeitura = false }: { children: ReactNode; aceitaLeitura?: boolean }) {
+  const { dados, sige } = useSessao();
+  if (dados) return children;
+  if (sige) return aceitaLeitura ? children : <Navigate to="/turmas" replace />;
+  return <Navigate to="/" replace />;
 }
 
 function ComSige({ children }: { children: ReactNode }) {
@@ -38,7 +42,7 @@ export function App() {
         <Route
           path="turmas"
           element={
-            <ComDados>
+            <ComDados aceitaLeitura>
               <Turmas />
             </ComDados>
           }

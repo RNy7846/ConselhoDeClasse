@@ -1,11 +1,12 @@
-import { Download, GraduationCap, ListOrdered, LogOut, PlugZap, SlidersHorizontal, Users } from "lucide-react";
+import { Download, Ellipsis, GraduationCap, ListOrdered, LogOut, SlidersHorizontal, Stethoscope, Users } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 
 import { useSessao } from "../estado/Sessao";
 import { baixarJson } from "../lib/arquivo";
 import { Criterios } from "./Criterios";
-import { Botao, Etiqueta, cx } from "./ui";
+import { FaixaLeitura } from "./Leitura";
+import { Botao, Etiqueta, Menu, cx, type ItemMenu } from "./ui";
 
 const AVISO_DOWNLOAD =
   "O arquivo terá nomes, notas e faltas de estudantes (dados pessoais protegidos pela LGPD).\n\n" +
@@ -18,7 +19,7 @@ const classeNav = ({ isActive }: { isActive: boolean }) =>
   );
 
 export function Layout() {
-  const { dados, sige, coleta, sair } = useSessao();
+  const { dados, sige, sair } = useSessao();
   const navegar = useNavigate();
   const { pathname } = useLocation();
   const conteudo = useRef<HTMLElement>(null);
@@ -29,6 +30,20 @@ export function Layout() {
     window.scrollTo(0, 0);
     conteudo.current?.focus({ preventScroll: true });
   }, [pathname]);
+
+  const conectado = dados !== null || sige !== null;
+  const mais: ItemMenu[] = [];
+  if (dados) {
+    mais.push({ rotulo: "Critérios da escola", icone: SlidersHorizontal, aoEscolher: () => setCriteriosAbertos(true) });
+    mais.push({
+      rotulo: "Baixar os dados (.json)",
+      icone: Download,
+      aoEscolher: () => {
+        if (dados.origem !== "sige" || window.confirm(AVISO_DOWNLOAD)) baixarJson(dados);
+      },
+    });
+  }
+  if (sige) mais.push({ rotulo: "Diagnóstico do SIGE", icone: Stethoscope, aoEscolher: () => navegar("/sige") });
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -47,46 +62,23 @@ export function Layout() {
           <div className="flex min-w-0 items-center gap-2">
             <GraduationCap className="size-6 text-marca-600" aria-hidden />
             <span className="font-semibold text-tinta">Painel Pedagógico</span>
-            {dados && (
-              <Etiqueta tom={dados.origem === "exemplo" ? "alerta" : "marca"}>
-                {dados.origem === "exemplo" ? "Dados fictícios (exemplo)" : "Dados do SIGE — só nesta aba"}
-              </Etiqueta>
-            )}
+            {dados?.origem === "exemplo" && <Etiqueta tom="alerta">Exemplo</Etiqueta>}
           </div>
-          <nav aria-label="Principal" className="ml-auto flex flex-wrap items-center gap-1">
-            {dados && (
+          {conectado && (
+            <nav aria-label="Principal" className="flex items-center gap-1 sm:ml-4">
               <NavLink to="/turmas" className={classeNav}>
                 <Users className="size-4" aria-hidden /> Turmas
               </NavLink>
-            )}
-            {dados && (
-              <NavLink to="/ranking" className={classeNav}>
-                <ListOrdered className="size-4" aria-hidden /> Ranking
-              </NavLink>
-            )}
-            {sige && (
-              <NavLink to="/sige" className={classeNav}>
-                <PlugZap className="size-4" aria-hidden /> SIGE
-              </NavLink>
-            )}
-            {dados && (
-              <>
-                <Botao variante="fantasma" icone={SlidersHorizontal} onClick={() => setCriteriosAbertos(true)}>
-                  Critérios
-                </Botao>
-                <Botao
-                  variante="fantasma"
-                  icone={Download}
-                  onClick={() => {
-                    if (dados.origem !== "sige" || window.confirm(AVISO_DOWNLOAD)) baixarJson(dados);
-                  }}
-                  title="Baixar os dados desta aba em um arquivo .json"
-                >
-                  Baixar JSON
-                </Botao>
-              </>
-            )}
-            {(dados || sige) && (
+              {dados && (
+                <NavLink to="/ranking" className={classeNav}>
+                  <ListOrdered className="size-4" aria-hidden /> Ranking
+                </NavLink>
+              )}
+            </nav>
+          )}
+          {conectado && (
+            <div className="ml-auto flex items-center gap-1">
+              {mais.length > 0 && <Menu rotulo="Mais" icone={Ellipsis} itens={mais} />}
               <Botao
                 variante="secundario"
                 icone={LogOut}
@@ -98,22 +90,11 @@ export function Layout() {
               >
                 Sair
               </Botao>
-            )}
-          </nav>
+            </div>
+          )}
         </div>
       </header>
-      {coleta?.situacao === "lendo" && pathname !== "/sige" && (
-        <div className="border-b border-marca-100 bg-marca-50 print:hidden" aria-live="polite">
-          <p className="mx-auto max-w-7xl px-4 py-2 text-sm text-marca-800 sm:px-6">
-            Lendo as notas no SIGE
-            {coleta.totalTurmas ? ` (turma ${Math.min(coleta.turmasLidas + 1, coleta.totalTurmas)} de ${coleta.totalTurmas})` : ""}. As turmas
-            aparecem aqui assim que ficam prontas.{" "}
-            <NavLink to="/sige" className="font-medium underline">
-              Ver andamento
-            </NavLink>
-          </p>
-        </div>
-      )}
+      {pathname !== "/turmas" && <FaixaLeitura />}
 
       <main id="conteudo" ref={conteudo} tabIndex={-1} className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 outline-none sm:px-6 print:max-w-none print:p-0">
         <Outlet />

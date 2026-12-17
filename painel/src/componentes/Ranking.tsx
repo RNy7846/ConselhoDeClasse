@@ -51,9 +51,10 @@ export function TabelaRanking({
   mostrarTurma?: boolean;
 }) {
   if (!itens.length) return <p className="px-4 py-3 text-sm text-tinta-2">Nenhum estudante.</p>;
+  const comFrequencia = itens.some(({ a }) => a.resumo.frequenciaGeral !== null);
   return (
     <div className="relative overflow-x-auto">
-      <table className="w-full min-w-[760px] text-sm print:min-w-0">
+      <table className={cx("w-full text-sm print:min-w-0", comFrequencia ? "min-w-[760px]" : "min-w-[680px]")}>
         <caption className="sr-only">{legenda}</caption>
         <thead>
           <tr className="border-b border-grade text-left text-xs text-tinta-2">
@@ -74,9 +75,11 @@ export function TabelaRanking({
             <th scope="col" className="px-3 py-2 text-center font-medium">
               Média geral
             </th>
-            <th scope="col" className="px-3 py-2 text-center font-medium">
-              Frequência
-            </th>
+            {comFrequencia && (
+              <th scope="col" className="px-3 py-2 text-center font-medium">
+                Frequência
+              </th>
+            )}
             <th scope="col" className="px-3 py-2 text-center font-medium" title="Disciplinas com média ou frequência abaixo da mínima, ou limite de faltas ultrapassado">
               Disciplinas críticas
             </th>
@@ -103,7 +106,7 @@ export function TabelaRanking({
                   <BadgeGrupo grupo={a.grupo} />
                 </td>
                 <td className={cx("tabular px-3 py-2 text-center", mediaBaixa && "font-semibold text-tinta")}>{nota(a.resumo.mediaGeral)}</td>
-                <td className={cx("tabular px-3 py-2 text-center", freqBaixa && "font-semibold text-tinta")}>{pct(a.resumo.frequenciaGeral)}</td>
+                {comFrequencia && <td className={cx("tabular px-3 py-2 text-center", freqBaixa && "font-semibold text-tinta")}>{pct(a.resumo.frequenciaGeral)}</td>}
                 <td className="tabular px-3 py-2 text-center">{a.grupo ? a.resumo.disciplinasVermelho : "—"}</td>
                 <td className="tabular px-3 py-2 text-center">{a.grupo ? a.resumo.disciplinasAmarelo : "—"}</td>
                 <td className="px-3 py-2 text-xs text-tinta-2">{motivo(a, params)}</td>

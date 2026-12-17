@@ -4,7 +4,7 @@ import { GRUPOS, ROTULO_GRUPO, compararSituacao } from "../analise/turma";
 import { TabelaRanking, explicacaoRanking, type ItemRanking } from "../componentes/Ranking";
 import { Aviso, CabecalhoPagina, Cartao, Etiqueta } from "../componentes/ui";
 import { useSessao } from "../estado/Sessao";
-import { nota, pct } from "../lib/formato";
+import { BotaoCriterios } from "./Turmas";
 
 /** Todos os estudantes ativos de todas as turmas, da pior para a melhor situação. */
 export function RankingEscola() {
@@ -24,15 +24,11 @@ export function RankingEscola() {
       <CabecalhoPagina
         titulo="Ranking da escola"
         subtitulo={`${itens.length} estudantes de ${analises.length} ${analises.length === 1 ? "turma" : "turmas"}, da pior para a melhor situação`}
-        acoes={
-          <Etiqueta tom="neutro">
-            Critérios: média {nota(criterios.mediaMinima)} · frequência {pct(criterios.frequenciaMinima, 0)}
-          </Etiqueta>
-        }
+        acoes={<BotaoCriterios comFrequencia={analises.some((t) => t.frequenciaGeral !== null)} />}
       />
       {dados.origem === "exemplo" && (
         <Aviso tom="alerta">
-          Estes são <strong>dados fictícios</strong>, gerados para demonstrar o painel. Nenhum estudante real aparece aqui.
+          <strong>Dados fictícios</strong>, só para conhecer o painel. Nenhum estudante real aparece aqui.
         </Aviso>
       )}
       <p className="flex flex-wrap gap-2 text-sm">

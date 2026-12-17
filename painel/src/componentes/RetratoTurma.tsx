@@ -36,17 +36,21 @@ export function RetratoTurma({
   impressao?: boolean;
   cabecalho?: ReactNode;
 }) {
-  const largura = impressao ? 300 : undefined;
+  // Lida do Mapa de Notas, a turma não tem faltas: as partes de frequência saem da tela.
+  const comFrequencia = t.frequenciaGeral !== null;
+  const largura = impressao ? (comFrequencia ? 300 : 640) : undefined;
   const nome = (a: AnaliseAluno) => <NomeAluno a={a} t={t} indiceTurma={indiceTurma} impressao={impressao} />;
 
   return (
     <div className="flex flex-col gap-5">
       {cabecalho}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 print:grid-cols-4">
+      <div className={cx("grid grid-cols-2 gap-3", comFrequencia ? "lg:grid-cols-4 print:grid-cols-4" : "lg:grid-cols-3 print:grid-cols-3")}>
         <Indicador rotulo="Estudantes ativos" icone={Users} valor={<span className="tabular">{t.alunos.length}</span>} detalhe={t.inativos.length ? `${t.inativos.length} com outra situação` : undefined} />
         <Indicador rotulo="Média geral" icone={Sigma} valor={<span className="tabular">{nota(t.mediaGeral)}</span>} detalhe={`mínima ${nota(params.mediaMinima)}`} />
-        <Indicador rotulo="Frequência média" icone={CalendarCheck} valor={<span className="tabular">{pct(t.frequenciaGeral)}</span>} detalhe={`mínima ${pct(params.frequenciaMinima, 0)}`} />
+        {comFrequencia && (
+          <Indicador rotulo="Frequência média" icone={CalendarCheck} valor={<span className="tabular">{pct(t.frequenciaGeral)}</span>} detalhe={`mínima ${pct(params.frequenciaMinima, 0)}`} />
+        )}
         <Indicador rotulo="Período mais recente" icone={CalendarDays} valor={t.ultimoPeriodo?.nome ?? "—"} detalhe={t.proximoPeriodo ? `próximo: ${t.proximoPeriodo.nome}` : "todos lançados"} />
       </div>
 
@@ -102,14 +106,14 @@ export function RetratoTurma({
         semPadding
       >
         <div className="relative overflow-x-auto">
-          <table className="w-full min-w-[640px] text-sm print:min-w-0">
+          <table className={cx("w-full text-sm print:min-w-0", comFrequencia ? "min-w-[640px]" : "min-w-[520px]")}>
             <caption className="sr-only">Disciplinas da turma, da maior para a menor dificuldade</caption>
             <thead>
               <tr className="border-b border-grade text-left text-xs text-tinta-2">
                 <th scope="col" className="px-4 py-2 font-medium">Disciplina</th>
                 <th scope="col" className="px-4 py-2 font-medium">Abaixo da média</th>
                 <th scope="col" className="px-3 py-2 text-center font-medium">Média da turma</th>
-                <th scope="col" className="px-3 py-2 text-center font-medium">Frequência média</th>
+                {comFrequencia && <th scope="col" className="px-3 py-2 text-center font-medium">Frequência média</th>}
               </tr>
             </thead>
             <tbody>
@@ -135,7 +139,7 @@ export function RetratoTurma({
                     </div>
                   </td>
                   <td className="tabular px-3 py-2 text-center">{nota(d.celula.media)}</td>
-                  <td className="tabular px-3 py-2 text-center">{pct(d.celula.frequenciaMedia)}</td>
+                  {comFrequencia && <td className="tabular px-3 py-2 text-center">{pct(d.celula.frequenciaMedia)}</td>}
                 </tr>
               ))}
             </tbody>
@@ -143,13 +147,15 @@ export function RetratoTurma({
         </div>
       </Cartao>
 
-      <div className="grid gap-5 md:grid-cols-2 print:grid-cols-2">
+      <div className={cx("grid gap-5", comFrequencia && "md:grid-cols-2 print:grid-cols-2")}>
         <Cartao titulo="Média da turma por período" className="sem-quebra">
           <MediaTurmaGrafico evolucao={t.evolucao} params={params} largura={largura} />
         </Cartao>
-        <Cartao titulo="Frequência média por período" className="sem-quebra">
-          <FrequenciaTurmaGrafico evolucao={t.evolucao} params={params} largura={largura} />
-        </Cartao>
+        {comFrequencia && (
+          <Cartao titulo="Frequência média por período" className="sem-quebra">
+            <FrequenciaTurmaGrafico evolucao={t.evolucao} params={params} largura={largura} />
+          </Cartao>
+        )}
       </div>
 
       {t.ultimoPeriodo && t.periodoAnterior && (
@@ -188,49 +194,51 @@ export function RetratoTurma({
         </Cartao>
       )}
 
-      <Cartao titulo="Frequência" subtitulo={`Frequência geral de cada estudante (mínima ${pct(params.frequenciaMinima, 0)}, alerta ${pct(params.frequenciaAlerta, 0)}).`}>
-        <div className="grid gap-5 md:grid-cols-2 print:grid-cols-2">
-          <section aria-label="Frequência geral abaixo da mínima ou perto do limite">
-            <h3 className="mb-2 text-sm font-semibold text-tinta">Abaixo da mínima ou perto do limite</h3>
-            {t.frequencia.abaixo.length + t.frequencia.alerta.length ? (
-              <ul className="divide-y divide-grade text-sm">
-                {[...t.frequencia.abaixo, ...t.frequencia.alerta].map((a) => {
-                  const abaixo = t.frequencia.abaixo.includes(a);
-                  return (
-                    <li key={a.aluno.matricula} className="flex items-center justify-between gap-3 py-1.5">
-                      {nome(a)}
-                      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                        <IconeSemaforo semaforo={abaixo ? "vermelho" : "amarelo"} className="size-3.5" />
-                        <span className="tabular">{pct(a.resumo.frequenciaGeral)}</span>
-                        <span className="text-xs text-tinta-2">{abaixo ? "abaixo da mínima" : "perto do limite"}</span>
+      {comFrequencia && (
+        <Cartao titulo="Frequência" subtitulo={`Frequência geral de cada estudante (mínima ${pct(params.frequenciaMinima, 0)}, alerta ${pct(params.frequenciaAlerta, 0)}).`}>
+          <div className="grid gap-5 md:grid-cols-2 print:grid-cols-2">
+            <section aria-label="Frequência geral abaixo da mínima ou perto do limite">
+              <h3 className="mb-2 text-sm font-semibold text-tinta">Abaixo da mínima ou perto do limite</h3>
+              {t.frequencia.abaixo.length + t.frequencia.alerta.length ? (
+                <ul className="divide-y divide-grade text-sm">
+                  {[...t.frequencia.abaixo, ...t.frequencia.alerta].map((a) => {
+                    const abaixo = t.frequencia.abaixo.includes(a);
+                    return (
+                      <li key={a.aluno.matricula} className="flex items-center justify-between gap-3 py-1.5">
+                        {nome(a)}
+                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                          <IconeSemaforo semaforo={abaixo ? "vermelho" : "amarelo"} className="size-3.5" />
+                          <span className="tabular">{pct(a.resumo.frequenciaGeral)}</span>
+                          <span className="text-xs text-tinta-2">{abaixo ? "abaixo da mínima" : "perto do limite"}</span>
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="text-sm text-tinta-2">Ninguém. {t.frequencia.adequada.length} estudantes com frequência adequada.</p>
+              )}
+            </section>
+            <section aria-label="Perto do limite de faltas do ano">
+              <h3 className="mb-2 text-sm font-semibold text-tinta">Limite de faltas do ano: passou ou faltam até {LIMIAR_FALTAS_RESTANTES}</h3>
+              {t.pertoDoLimite.length ? (
+                <ul className={cx("divide-y divide-grade text-sm", !impressao && "max-h-80 overflow-y-auto")}>
+                  {t.pertoDoLimite.map(({ analise: a, disciplina: d }) => (
+                    <li key={`${a.aluno.matricula}-${d.disciplina.codigo}`} className="flex items-center justify-between gap-3 py-1.5">
+                      <span>
+                        {nome(a)} <span className="text-xs text-tinta-2">· {d.nome}</span>
                       </span>
+                      <TextoRestantes restantes={d.resumo.faltasRestantes ?? 0} />
                     </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p className="text-sm text-tinta-2">Ninguém. {t.frequencia.adequada.length} estudantes com frequência adequada.</p>
-            )}
-          </section>
-          <section aria-label="Perto do limite de faltas do ano">
-            <h3 className="mb-2 text-sm font-semibold text-tinta">Limite de faltas do ano: passou ou faltam até {LIMIAR_FALTAS_RESTANTES}</h3>
-            {t.pertoDoLimite.length ? (
-              <ul className={cx("divide-y divide-grade text-sm", !impressao && "max-h-80 overflow-y-auto")}>
-                {t.pertoDoLimite.map(({ analise: a, disciplina: d }) => (
-                  <li key={`${a.aluno.matricula}-${d.disciplina.codigo}`} className="flex items-center justify-between gap-3 py-1.5">
-                    <span>
-                      {nome(a)} <span className="text-xs text-tinta-2">· {d.nome}</span>
-                    </span>
-                    <TextoRestantes restantes={d.resumo.faltasRestantes ?? 0} />
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-tinta-2">Ninguém perto do limite.</p>
-            )}
-          </section>
-        </div>
-      </Cartao>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-tinta-2">Ninguém perto do limite.</p>
+              )}
+            </section>
+          </div>
+        </Cartao>
+      )}
 
       <Cartao titulo="Quadro da turma" subtitulo="Média de cada estudante em cada disciplina, em ordem alfabética." semPadding className={impressao ? "quebra-antes" : undefined}>
         <div className="relative overflow-x-auto">
@@ -241,7 +249,7 @@ export function RetratoTurma({
                 <th scope="col" className="sticky left-0 bg-superficie px-3 py-2 font-medium">Estudante</th>
                 <th scope="col" className="px-2 py-2 font-medium">Situação</th>
                 <th scope="col" className="px-2 py-2 text-center font-medium">Média</th>
-                <th scope="col" className="px-2 py-2 text-center font-medium">Freq.</th>
+                {comFrequencia && <th scope="col" className="px-2 py-2 text-center font-medium">Freq.</th>}
                 {t.disciplinas.map((d) => (
                   <th key={d.disciplina.codigo} scope="col" className="px-2 py-2 text-center font-medium" title={d.nome}>
                     {d.disciplina.codigo}
@@ -259,7 +267,7 @@ export function RetratoTurma({
                     <BadgeGrupo grupo={a.grupo} />
                   </td>
                   <CelulaNota valor={a.resumo.mediaGeral} params={params} forte />
-                  <td className="tabular px-2 py-1.5 text-center">{pct(a.resumo.frequenciaGeral, 0)}</td>
+                  {comFrequencia && <td className="tabular px-2 py-1.5 text-center">{pct(a.resumo.frequenciaGeral, 0)}</td>}
                   {t.disciplinas.map((d) => {
                     const dd = a.disciplinas.find((x) => x.disciplina.codigo === d.disciplina.codigo);
                     return <CelulaNota key={d.disciplina.codigo} valor={dd?.resumo.media ?? null} params={params} titulo={`${a.nome} — ${d.nome}`} />;
