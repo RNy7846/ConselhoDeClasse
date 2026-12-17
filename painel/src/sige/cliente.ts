@@ -35,6 +35,7 @@ export interface PaginaSige {
   url: string; // caminho final no SIGE (após redirecionamentos)
   html: string;
   scripts?: ScriptSige[]; // arquivos .js da página, lidos só para o mapa
+  bytes?: Uint8Array; // resposta original, quando o pedido é binário (relatórios em planilha)
 }
 
 /** Arquivo .js do próprio SIGE (código estático, sem dados de estudantes). */
@@ -49,6 +50,7 @@ export interface PedidoSige {
   campos?: [string, string][];
   referencia?: string;
   repetir?: boolean; // padrão: só GET
+  binario?: boolean; // guarda também os bytes da resposta (planilhas e outros arquivos)
 }
 
 export interface OpcoesCliente {
@@ -193,13 +195,15 @@ export class ClienteSige {
 
     const sessao = resposta.headers.get("X-Sige-Sessao");
     if (sessao !== null && sessao.length <= LIMITE_SESSAO) this.#sessao = sessao;
-    const html = decodificar(await resposta.arrayBuffer(), resposta.headers.get("Content-Type"));
+    const corpo = await resposta.arrayBuffer();
+    const html = decodificar(corpo, resposta.headers.get("Content-Type"));
     // Só caminhos do próprio SIGE ("/…"), nunca endereços de outro site.
     const urlFinal = resposta.headers.get("X-Sige-Url");
     return {
       status: Number(resposta.headers.get("X-Sige-Status") ?? 0),
       url: urlFinal?.startsWith("/") && !urlFinal.startsWith("//") ? urlFinal : pedido.caminho,
       html,
+      ...(pedido.binario ? { bytes: new Uint8Array(corpo) } : {}),
     };
   }
 }

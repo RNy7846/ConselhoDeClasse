@@ -10,9 +10,13 @@ import {
   caminhoDisciplinas,
   caminhoOfertas,
   caminhoPeriodos,
+  caminhoRelatorio,
   caminhoTurmas,
+  formaDasTabelas,
+  formatoDoArquivo,
   lerContexto,
   opcoesDaResposta,
+  partesOle,
   testarLeitura,
   testeComoTexto,
   type Pedinte,
@@ -47,19 +51,54 @@ document.getElementById('cd_CursoTpMapa').value = '7'; document.forms[0].nr_Seme
 const DISCIPLINAS = `document.forms[0].cd_disciplina.options[1] = new Option('MATEMÁTICA - JOSÉ DA SILVA','55');
 document.forms[0].cd_disciplina.options[2] = new Option('L\\u00cdNGUA PORTUGUESA - MARIA DE SOUZA LIMA','56');`;
 
-function sigeFalso(respostas: Record<string, string | Error>) {
+type Resposta = string | Uint8Array | Error;
+
+function sigeFalso(respostas: Record<string, Resposta | ((pedido: PedidoSige) => Resposta)>) {
   const pedidos: PedidoSige[] = [];
   const cliente: Pedinte = {
     async pedir(pedido) {
       pedidos.push(pedido);
       const nome = pedido.caminho.split("?")[0]?.split("/").at(-1) ?? "";
-      const resposta = respostas[nome];
+      const definida = respostas[nome];
+      const resposta = typeof definida === "function" ? definida(pedido) : definida;
       if (resposta instanceof Error) throw resposta;
-      return { status: 200, url: pedido.caminho, html: resposta ?? "" };
+      const bytes = resposta instanceof Uint8Array ? resposta : new TextEncoder().encode(resposta ?? "");
+      const html = resposta instanceof Uint8Array ? new TextDecoder("windows-1252").decode(resposta) : (resposta ?? "");
+      return { status: 200, url: pedido.caminho, html, ...(pedido.binario ? { bytes } : {}) };
     },
   };
   return { cliente, pedidos };
 }
+
+/** Arquivo OLE2 mínimo (como o do Excel 97-2003), só com o diretório. */
+function oleFalso(): Uint8Array {
+  const b = new Uint8Array(1536);
+  b.set([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1], 0);
+  const v = new DataView(b.buffer);
+  v.setUint16(30, 9, true); // setores de 512 bytes
+  v.setUint32(48, 0, true); // diretório no 1º setor depois do cabeçalho
+  ["Root Entry", "Workbook"].forEach((nome, i) => {
+    for (let k = 0; k < nome.length; k++) v.setUint16(512 + i * 128 + k * 2, nome.charCodeAt(k), true);
+    v.setUint16(512 + i * 128 + 64, (nome.length + 1) * 2, true);
+  });
+  return b;
+}
+
+const RELATORIO_HTML = `<html><head><title>Mapa de Notas</title></head><body>
+<table><tr><td>EEMTI ESCOLA TESTE</td></tr><tr><td>MAPA DE NOTAS - 1º PERÍODO</td></tr></table>
+<table>
+<tr><th>Nº</th><th>Matrícula</th><th>Aluno</th><th>ARTE</th><th>BIOLOGIA</th><th>Faltas</th></tr>
+<tr><td>1</td><td>2026010203</td><td>ANA CLARA SOUSA LIMA</td><td>7,5</td><td>10,0</td><td>3</td></tr>
+<tr><td>2</td><td>2026010204</td><td>BRUNO HENRIQUE COSTA</td><td>4,0</td><td>-</td><td>12</td></tr>
+</table></body></html>`;
+
+const RESPOSTAS = {
+  "pesquisaOfertaItens.asp": OFERTAS,
+  "PesquisaPeriodos.asp": PERIODOS,
+  "PesquisaTurmas.asp": TURMAS,
+  "PesquisaDisciplinas.asp": DISCIPLINAS,
+  "relatorio.asp": (p: PedidoSige) => (p.caminho.includes("formato=html") ? RELATORIO_HTML : oleFalso()),
+};
 
 describe("respostas das pesquisas do Mapa de Notas", () => {
   it("lê as opções, com acentos em entidades HTML ou escapes, sem a vazia", () => {
@@ -96,13 +135,8 @@ describe("respostas das pesquisas do Mapa de Notas", () => {
 });
 
 describe("teste da leitura", () => {
-  it("percorre escola, ofertas, períodos, turmas e disciplinas na ordem da tela", async () => {
-    const { cliente, pedidos } = sigeFalso({
-      "pesquisaOfertaItens.asp": OFERTAS,
-      "PesquisaPeriodos.asp": PERIODOS,
-      "PesquisaTurmas.asp": TURMAS,
-      "PesquisaDisciplinas.asp": DISCIPLINAS,
-    });
+  it("percorre escola, ofertas, períodos, turmas, disciplinas e o relatório, na ordem da tela", async () => {
+    const { cliente, pedidos } = sigeFalso(RESPOSTAS);
     const andamento: number[] = [];
     const passos = await testarLeitura(cliente, PAGINA, (p) => andamento.push(p.length));
     expect(passos.map((p) => [p.titulo, p.opcoes.length, p.erro])).toEqual([
@@ -111,35 +145,42 @@ describe("teste da leitura", () => {
       ["Períodos", 4, null],
       ["Turmas da 1ª oferta", 2, null],
       ["Disciplinas da 1ª turma no 1º período", 2, null],
+      ["Relatório da 1ª turma (todas as disciplinas, XLS)", 0, null],
+      ["Relatório da 1ª turma em HTML (teste)", 0, null],
     ]);
-    expect(andamento).toEqual([1, 2, 3, 4, 5]);
+    expect(andamento).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    const ctx = lerContexto(PAGINA)!;
     expect(pedidos.map((p) => p.caminho)).toEqual([
-      caminhoOfertas(lerContexto(PAGINA)!),
-      caminhoPeriodos(lerContexto(PAGINA)!),
+      caminhoOfertas(ctx),
+      caminhoPeriodos(ctx),
       caminhoTurmas("4321"),
-      caminhoDisciplinas(lerContexto(PAGINA)!, "778899", "1", "7"),
+      caminhoDisciplinas(ctx, "778899", "1", "7"),
+      caminhoRelatorio(ctx, { turma: "778899", periodo: "1", formato: "xls" }),
+      caminhoRelatorio(ctx, { turma: "778899", periodo: "1", formato: "html" }),
     ]);
     expect(pedidos.every((p) => p.metodo === "GET" && p.referencia === CAMINHO_MAPA_NOTAS)).toBe(true);
+    expect(pedidos.map((p) => p.binario ?? false)).toEqual([false, false, false, false, true, true]);
+    expect(passos[5]?.detalhes.slice(0, 2)).toEqual([
+      expect.stringMatching(/^formato: planilha do Excel 97-2003 \(binária\) · 1,5 KB · endereço final \/Academico\/relatorio\.asp\?formato=xls&report=…/),
+      "partes do arquivo: Root Entry, Workbook",
+    ]);
   });
 
   it("gera um texto sem códigos longos nem nomes", async () => {
-    const { cliente } = sigeFalso({
-      "pesquisaOfertaItens.asp": OFERTAS,
-      "PesquisaPeriodos.asp": PERIODOS,
-      "PesquisaTurmas.asp": TURMAS,
-      "PesquisaDisciplinas.asp": DISCIPLINAS,
-    });
+    const { cliente } = sigeFalso(RESPOSTAS);
     const texto = testeComoTexto(await testarLeitura(cliente, PAGINA));
     expect(texto).toContain("## Teste da leitura (Mapa de Notas)");
     expect(texto).toContain("- Períodos: 4 opções · HTTP 200");
     expect(texto).toContain("campos: nr_Semestre = 0; cd_CursoTpMapa = 7");
     expect(texto).toContain("ENSINO MÉDIO - 1ª SÉRIE = 4321");
     expect(texto).toContain("MATEMÁTICA - [nome] = 55");
-    expect(texto).not.toMatch(/23999999|1234567|778899|JOSÉ|MARIA|SOUZA/);
+    expect(texto).toContain("| Nº | Matrícula | Aluno | ARTE | BIOLOGIA | Faltas |");
+    expect(texto).toContain("| 9 | 9999999999 | [texto oculto: parece um nome] | 9,9 | 99,9 | 9 |");
+    expect(texto).not.toMatch(/23999999|1234567|778899|JOSÉ|MARIA|SOUZA|ANA CLARA|BRUNO|7,5|10,0|2026010203/);
   });
 
   it("continua quando uma pesquisa falha e para quando falta o necessário", async () => {
-    const { cliente, pedidos } = sigeFalso({ "pesquisaOfertaItens.asp": OFERTAS, "PesquisaPeriodos.asp": new Error("O SIGE demorou demais.") });
+    const { cliente, pedidos } = sigeFalso({ ...RESPOSTAS, "PesquisaPeriodos.asp": new Error("O SIGE demorou demais."), "PesquisaTurmas.asp": "" });
     const passos = await testarLeitura(cliente, PAGINA);
     expect(passos.map((p) => p.erro)).toEqual([null, null, "O SIGE demorou demais.", "Nenhuma opção na resposta."]);
     expect(pedidos).toHaveLength(3); // sem período, não pede as disciplinas
@@ -157,5 +198,54 @@ describe("teste da leitura", () => {
     const { cliente } = sigeFalso({ "pesquisaOfertaItens.asp": `<form><input type="password" name="nm_Senha"></form>` });
     await expect(testarLeitura(cliente, PAGINA)).rejects.toMatchObject({ codigo: "sessao_expirada" });
     expect(new ErroSige("sessao_expirada", "x")).toBeInstanceOf(Error);
+  });
+});
+
+describe("relatório do Mapa de Notas", () => {
+  const ctx = lerContexto(PAGINA)!;
+
+  it("monta o mesmo endereço do botão Buscar", () => {
+    const base =
+      "/Academico/relatorio.asp?formato=xls&report=reports.MapaNotasReport&cd_turma=778899&tp_escola=E&nr_ano_letivo=2026" +
+      "&cd_periodo=1&nr_semestre=0&cd_Crede=21&cd_municipio=&cd_Unidade_Trabalho_origem=1234567";
+    expect(caminhoRelatorio(ctx, { turma: "778899", periodo: "1" })).toBe(base);
+    expect(caminhoRelatorio(ctx, { turma: "778899", periodo: "1", disciplina: "55" })).toBe(`${base}&cd_disciplina=55`);
+    expect(caminhoRelatorio(ctx, { turma: "778899", periodo: "0" })).toBe(
+      "/Academico/relatorio.asp?formato=xls&report=reports.MapaNotasMediaAnualReport&cd_turma=778899&tp_escola=E&nr_ano_letivo=2026" +
+        "&cd_periodo=0&nr_semestre=0&cd_Crede=21&cd_municipio=&cd_Unidade_Trabalho_origem=1234567&tipo=1",
+    );
+    expect(caminhoRelatorio(ctx, { turma: "778899", periodo: "6", disciplina: "55" })).toMatch(/MapaNotasMediaAnualReport.*&cd_disciplina=55&tipo=2$/);
+    expect(() => caminhoRelatorio(ctx, { turma: "778899", periodo: "7" })).toThrow(/período 7/);
+  });
+
+  it("reconhece o formato pela assinatura do arquivo", () => {
+    const texto = (t: string) => new TextEncoder().encode(t);
+    expect(formatoDoArquivo(oleFalso())).toBe("excel-binario");
+    expect(formatoDoArquivo(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0]))).toBe("excel-xlsx");
+    expect(formatoDoArquivo(texto("%PDF-1.4"))).toBe("pdf");
+    expect(formatoDoArquivo(texto("  <html><table>"))).toBe("html");
+    expect(formatoDoArquivo(texto('<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet">'))).toBe("planilha-xml");
+    expect(formatoDoArquivo(texto("Nº;Aluno;ARTE\n1;X;7,5"))).toBe("texto");
+    expect(formatoDoArquivo(texto(" \r\n"))).toBe("vazio");
+    expect(formatoDoArquivo(new Uint8Array([1, 2, 3, 0, 255]))).toBe("desconhecido");
+    expect(partesOle(oleFalso())).toEqual(["Root Entry", "Workbook"]);
+    expect(partesOle(texto("<html>"))).toEqual([]);
+  });
+
+  it("descreve as tabelas pelo formato, sem nomes nem notas", () => {
+    expect(formaDasTabelas(RELATORIO_HTML)).toEqual([
+      "tabela 1: 2 linhas × 1 colunas",
+      "  | EEMTI ESCOLA TESTE |",
+      "  | MAPA DE NOTAS - 1º PERÍODO |",
+      "tabela 2: 3 linhas × 6 colunas",
+      "  | Nº | Matrícula | Aluno | ARTE | BIOLOGIA | Faltas |",
+      "  | 9 | 9999999999 | [texto oculto: parece um nome] | 9,9 | 99,9 | 9 |",
+      "  | 9 | 9999999999 | [texto oculto: parece um nome] | 9,9 | - | 99 |",
+    ]);
+    const xml = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Mapa"><Table>
+<Row><Cell><Data ss:Type="String">Aluno</Data></Cell><Cell><Data ss:Type="String">ARTE</Data></Cell></Row>
+<Row><Cell><Data ss:Type="String">ANA CLARA SOUSA LIMA</Data></Cell><Cell><Data ss:Type="Number">7.5</Data></Cell></Row>
+</Table></Worksheet></Workbook>`;
+    expect(formaDasTabelas(xml)).toEqual(["tabela 1: 2 linhas × 2 colunas", "  | Aluno | ARTE |", "  | [texto oculto: parece um nome] | 9.9 |"]);
   });
 });

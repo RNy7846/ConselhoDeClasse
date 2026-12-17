@@ -155,7 +155,7 @@ export function Conectado() {
 
       <Cartao
         titulo="Testar a leitura automática"
-        subtitulo="Abre a tela Mapa de Notas e percorre sozinho: escola e ano letivo, ofertas e períodos, turmas da 1ª oferta e disciplinas da 1ª turma. Ainda não lê notas. O resultado entra no mapa copiado, anonimizado."
+        subtitulo="Abre a tela Mapa de Notas e percorre sozinho: escola e ano letivo, ofertas e períodos, turmas da 1ª oferta, disciplinas da 1ª turma e o relatório dela. Ainda não mostra notas. O resultado entra no mapa copiado, anonimizado."
         acoes={
           <Botao variante="primario" icone={ScanSearch} carregando={testando} disabled={abrindo !== null && !testando} onClick={() => void testar()}>
             {testando ? "Testando…" : passos.length ? "Testar de novo" : "Testar a leitura"}
@@ -189,6 +189,7 @@ export function Conectado() {
                       {p.opcoes.length > 3 ? " · …" : ""}
                     </p>
                   )}
+                  {p.detalhes[0] && <p className="text-xs text-tinta-2">{p.detalhes[0]}</p>}
                 </div>
               </li>
             ))}
