@@ -1,0 +1,34 @@
+# Configuração do Cloudflare Worker (publicação com: npm run deploy; precisa do Wrangler 4.36 ou mais novo)
+name = "sige-intermediario"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+# Sem endereço de pré-visualização por versão: só o endereço principal atende.
+preview_urls = false
+
+# Sem logs: os pedidos podem conter usuário e senha do SIGE.
+[observability]
+enabled = false
+
+[vars]
+# Troque pelo endereço do seu site no GitHub Pages (só https, sem caminho e sem barra no final).
+# Não deixe localhost aqui depois de publicado.
+ORIGENS_PERMITIDAS = "https://SEU-USUARIO.github.io"
+SIGE_BASE = "https://sige.seduc.ce.gov.br"
+
+# Limites de uso por região da Cloudflare (contagem aproximada). Impedem que alguém use o
+# intermediário para adivinhar senhas ou sobrecarregar o SIGE. Os namespace_id só precisam ser
+# números diferentes de outros limites que você já tenha na conta.
+[[ratelimits]]
+name = "LIMITE_PEDIDOS"
+namespace_id = "4101"
+simple = { limit = 60, period = 60 } # pedidos por minuto, por IP
+
+[[ratelimits]]
+name = "LIMITE_LOGIN"
+namespace_id = "4102"
+simple = { limit = 5, period = 60 } # tentativas de login por minuto, por IP
+
+[[ratelimits]]
+name = "LIMITE_LOGIN_TOTAL"
+namespace_id = "4103"
+simple = { limit = 30, period = 60 } # tentativas de login por minuto, somando todos

@@ -1,0 +1,50 @@
+# Segredos e ambiente (o workflow também recusa publicar se algum destes entrar no Git)
+.env
+.env.*
+!.env.example
+*.env.local
+.dev.vars
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Banco de dados local (contém dados nominais de estudantes, LGPD)
+backend/data/*
+!backend/data/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+
+# Exportações geradas (PDF/Excel com dados nominais)
+backend/exports_out/
+
+# Frontend, painel e intermediário
+node_modules/
+frontend/dist/
+painel/dist/
+intermediario/.wrangler/
+*.local
+
+# Dados baixados do SIGE pelo painel (nomes, notas e faltas de estudantes, LGPD).
+# O arquivo de exemplo (painel-exemplo-ficticio-*.json) é fictício e pode ser versionado.
+sige-dados*.json
+dados/
+
+# Editor e sistema operacional
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

@@ -1,0 +1,6 @@
+# Quebras de linha padronizadas (LF) no repositório e na cópia de trabalho
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.woff2 binary

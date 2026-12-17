@@ -1,0 +1,35 @@
+# Dependabot: propõe atualizações de segurança das dependências e das ações do GitHub.
+# cooldown: espera 7 dias depois de uma versão nova sair antes de propô-la (pacotes adulterados
+# costumam ser descobertos e retirados nesse tempo). Correções de vulnerabilidade não esperam.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      acoes:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /painel
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      painel:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /intermediario
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      intermediario:
+        update-types: [minor, patch]

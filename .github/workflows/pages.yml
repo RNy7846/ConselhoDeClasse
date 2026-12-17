@@ -1,0 +1,166 @@
+# Publica o painel pedagógico (pasta painel/) no GitHub Pages.
+#
+# Antes de publicar: confere que nenhum dado real de estudante nem segredo foi versionado,
+# verifica as assinaturas e as vulnerabilidades conhecidas das dependências, roda os testes do
+# painel e do intermediário e confere o site gerado. O endereço do intermediário vem da variável
+# do repositório VITE_INTERMEDIARIO_URL (Settings → Secrets and variables → Actions →
+# Variables). Sem ela, o site é publicado só com o modo de exemplo (login desativado).
+#
+# Segurança do próprio workflow (ver SEGURANCA.md):
+# - nenhuma permissão por padrão; cada job pede só o que usa;
+# - ações fixadas pelo commit (uma etiqueta "v7" poderia ser trocada por código malicioso);
+#   o Dependabot propõe as atualizações;
+# - sem cache entre execuções e sem scripts de instalação de pacotes (.npmrc: ignore-scripts).
+
+name: Publicar painel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  verificar-dados:
+    name: Nenhum dado real ou segredo no repositório
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Procurar arquivos com dados de estudantes ou segredos
+        run: |
+          set -euo pipefail
+          problemas=0
+
+          # 1) Nomes de arquivo que só existem com dados reais ou segredos (JSON baixado do SIGE,
+          #    bancos, .env, variáveis secretas do Wrangler, chaves e certificados).
+          proibidos=$(git ls-files | grep -Ei '(^|/)(sige-dados[^/]*\.json|[^/]*\.(db|sqlite3?|db-wal|db-shm|pem|key|p12|pfx)|\.env(\..*)?|\.dev\.vars|id_(rsa|ed25519|ecdsa))$' | grep -Ev '\.env\.example$' || true)
+          if [ -n "$proibidos" ]; then
+            echo "::error::Arquivos que não podem ser versionados (dados de estudantes ou segredos):"
+            echo "$proibidos"
+            problemas=1
+          fi
+
+          # 2) Qualquer JSON do painel marcado como vindo do SIGE, mesmo com outro nome.
+          reais=$(git ls-files -z '*.json' | xargs -0 -r grep -lE '"origem"[[:space:]]*:[[:space:]]*"sige"' || true)
+          if [ -n "$reais" ]; then
+            echo "::error::JSON com dados reais do SIGE no repositório:"
+            echo "$reais"
+            problemas=1
+          fi
+
+          # 3) Chaves privadas e tokens conhecidos dentro de qualquer arquivo.
+          segredos=$(git ls-files -z | xargs -0 -r grep -lIE -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' -e '(ghp|gho|ghs|github_pat)_[A-Za-z0-9_]{20,}' -e 'AKIA[0-9A-Z]{16}' || true)
+          if [ -n "$segredos" ]; then
+            echo "::error::Possíveis chaves ou tokens no repositório:"
+            echo "$segredos"
+            problemas=1
+          fi
+
+          if [ "$problemas" -ne 0 ]; then
+            echo "Remova os arquivos do histórico do Git, guarde-os fora do repositório e troque qualquer chave exposta."
+            exit 1
+          fi
+          echo "Nenhum dado real ou segredo encontrado."
+
+  testar-intermediario:
+    name: Testes do intermediário
+    needs: verificar-dados
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: intermediario
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - name: Assinaturas das dependências
+        run: npm audit signatures
+      - name: Vulnerabilidades críticas conhecidas
+        run: npm audit --audit-level=critical
+      - run: npm run typecheck
+      - run: npm test
+
+  construir:
+    name: Testes e build do painel
+    needs: verificar-dados
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: painel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - name: Assinaturas das dependências
+        run: npm audit signatures
+      - name: Vulnerabilidades no código que vai para o navegador
+        run: npm audit --omit=dev --audit-level=moderate
+      - name: Vulnerabilidades críticas nas ferramentas de build e teste
+        run: npm audit --audit-level=critical
+      - run: npm test
+
+      - name: Gerar o site
+        env:
+          VITE_INTERMEDIARIO_URL: ${{ vars.VITE_INTERMEDIARIO_URL }}
+        run: |
+          if [ -z "$VITE_INTERMEDIARIO_URL" ]; then
+            echo "::warning::Variável VITE_INTERMEDIARIO_URL não definida: o site sai só com o modo de exemplo."
+          fi
+          npm run build
+
+      - name: Conferir o site gerado
+        run: |
+          set -euo pipefail
+          grep -q 'http-equiv="Content-Security-Policy"' dist/index.html || { echo "::error::Site sem política de segurança (CSP)."; exit 1; }
+          grep -q "require-trusted-types-for 'script'" dist/index.html || { echo "::error::CSP sem Trusted Types."; exit 1; }
+          if find dist -name '*.map' | grep -q .; then echo "::error::Mapas de código-fonte no site."; exit 1; fi
+          if find dist -name '*.json' -print0 | xargs -0 -r grep -lE '"origem"[[:space:]]*:[[:space:]]*"sige"' | grep -q .; then
+            echo "::error::Dados reais do SIGE dentro do site."; exit 1
+          fi
+          echo "Site conferido."
+
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: painel/dist
+
+  publicar:
+    name: Publicar no GitHub Pages
+    needs: [construir, testar-intermediario]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publicacao.outputs.page_url }}
+    steps:
+      - id: publicacao
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

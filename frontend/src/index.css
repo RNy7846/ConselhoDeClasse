@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+/* Tokens: tinta/superfícies e paleta de status fixa (bom/alerta/crítico), sempre com ícone +
+   rótulo. Escalas de dados (sequencial azul, divergente azul↔vermelho) ficam em lib/cores.ts. */
+@theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --color-plano: #f6f7f9;
+  --color-superficie: #ffffff;
+  --color-tinta: #191919;
+  --color-tinta-2: #5c5c5c;
+  --color-grade: #e7e7e7;
+  --color-borda: #dcdcdc;
+  --color-eixo: #c2c2c2;
+
+  --color-marca-50: #eef5fe;
+  --color-marca-100: #cce3fd;
+  --color-marca-500: #2370cd;
+  --color-marca-600: #1b64be;
+  --color-marca-700: #1757ac;
+  --color-marca-800: #0f4a96;
+
+  --color-bom: #0aac23;
+  --color-bom-texto: #006c10;
+  --color-bom-fundo: #e6f6e9;
+  --color-alerta: #fbb315;
+  --color-alerta-texto: #7a5200;
+  --color-alerta-fundo: #fff5dc;
+  --color-critico: #dc3c3d;
+  --color-critico-texto: #a8201f;
+  --color-critico-fundo: #fdeaea;
+  --color-neutro: #8a8a8a;
+  --color-neutro-fundo: #f0f0f0;
+
+  /* Modo Telão: superfícies escuras de alto contraste */
+  --color-telao: #0b0b0b;
+  --color-telao-2: #191919;
+  --color-telao-3: #262626;
+  --color-telao-borda: #3a3a3a;
+  --color-telao-tinta: #f4f4f4;
+  --color-telao-tinta-2: #b4b4b4;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    @apply bg-plano text-tinta;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-marca-500);
+    outline-offset: 2px;
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Recharts: textos dos eixos na tinta secundária */
+.recharts-cartesian-axis-tick-value {
+  fill: var(--color-tinta-2);
+  font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

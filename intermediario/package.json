@@ -1,0 +1,17 @@
+{
+  "name": "sige-intermediario",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Cloudflare Worker que repassa as requisições do Painel Pedagógico ao SIGE Escola.",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p jsconfig.json",
+    "local": "node servidor-local.mjs",
+    "deploy": "npx wrangler@4 deploy"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.2",
+    "vitest": "5.1.2"
+  }
+}

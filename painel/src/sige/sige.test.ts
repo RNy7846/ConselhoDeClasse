@@ -1,0 +1,274 @@
+// @vitest-environment happy-dom
+// Páginas sintéticas no formato do SIGE (estrutura observada nas páginas públicas; sem dados reais).
+import { describe, expect, it, vi } from "vitest";
+
+import { ClienteSige, ErroSige, decodificar } from "./cliente";
+import { entrarNoSige, type Credenciais } from "./login";
+import { mapaComoTexto, mapearPagina, mascarar, mascararCaminho, pareceNome } from "./mapa";
+import { lerFormularioLogin, mensagemAlerta, pareceSessaoExpirada } from "./paginas";
+
+const MAIN = `<html><body><form name="frmAcesso" method="post"><input type="hidden" name="nrAcesso"></form>Módulos</body></html>`;
+const TELA_LOGIN = `<html><head><title>SIGE Escola</title></head><body>
+<form name="frmLogin" method="post" target="mainFrame">
+<input type="hidden" name="professor" value="N"><input type="hidden" name="site" value="">
+<input type="radio" name="nr_Codigo" value="1" checked> Estado
+<input type="radio" name="nr_Codigo" value="33"> Município
+<input type="text" name="nm_Login" maxlength="20" size="20">
+<input type="password" name="nm_Senha" maxlength="15">
+<input type="image" src="img/btn_entrar.gif" border="0">
+<a href="javascript:esqueceuSenha()">Esqueceu a senha?</a>
+</form></body></html>`;
+const LOGIN_RECUSADO = `${TELA_LOGIN}<script language="javascript">alert('Usu\\u00e1rio ou senha inv\\u00e1lidos!\\nTente novamente.');</script>`.replace(
+  "Usu\\u00e1rio ou senha inv\\u00e1lidos",
+  "Usuário ou senha inválidos",
+);
+const POS_LOGIN = `<html><head><title>SIGE Escola - Acadêmico</title></head>
+<frameset rows="90,*"><frame name="topFrame" src="academico/topo.asp"><frame name="mainFrame" src="academico/menu.asp?cd_Usuario=1234567&tp=A"></frameset></html>`;
+const BLOQUEIO = `<html><head><title>Request Rejected</title></head><body>The requested URL was rejected. Please consult with your administrator.<br><br>Your support ID is: 9876543210123456789</body></html>`;
+
+function latin1(texto: string): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from([...texto].map((c) => c.charCodeAt(0) & 0xff));
+}
+
+interface Chamada {
+  corpo: { metodo: string; caminho: string; campos: [string, string][]; referencia: string | null };
+  sessao: string | null;
+}
+
+/** fetch falso: responde em sequência e registra o que o painel enviou ao intermediário. */
+function intermediarioFalso(respostas: { html?: string; url?: string; status?: number; sessao?: string; http?: number; json?: unknown }[]) {
+  const chamadas: Chamada[] = [];
+  const falso = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    const h = new Headers(init?.headers);
+    chamadas.push({ corpo: JSON.parse(String(init?.body)) as Chamada["corpo"], sessao: h.get("X-Sige-Sessao") });
+    const r = respostas.shift();
+    if (!r) throw new TypeError("fetch failed");
+    if (r.http && r.http !== 200) return new Response(JSON.stringify(r.json ?? {}), { status: r.http });
+    return new Response(latin1(r.html ?? ""), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=iso-8859-1",
+        "X-Sige-Status": String(r.status ?? 200),
+        "X-Sige-Url": r.url ?? "/",
+        "X-Sige-Sessao": r.sessao ?? "ASPSESSIONIDX=abc; TS01=def",
+      },
+    });
+  });
+  return { falso, chamadas };
+}
+
+function cliente(fetchFalso: typeof fetch, esperas: number[] = []) {
+  let relogio = 0;
+  return new ClienteSige("https://intermediario.exemplo.workers.dev", {
+    fetch: fetchFalso,
+    pausaMs: 1200,
+    agora: () => relogio,
+    esperar: async (ms) => {
+      esperas.push(ms);
+      relogio += ms;
+    },
+  });
+}
+
+const credenciais = (senha = "segredo123"): Credenciais => ({ usuario: " gestor01 ", senha, rede: "municipio" });
+
+describe("cliente do intermediário", () => {
+  it("decodifica ISO-8859-1 e UTF-8", () => {
+    expect(decodificar(latin1("Município").buffer, "text/html; charset=iso-8859-1")).toBe("Município");
+    expect(decodificar(new TextEncoder().encode("Município").buffer as ArrayBuffer, "text/html; charset=utf-8")).toBe("Município");
+  });
+
+  it("guarda a sessão em memória, pausa entre requisições e encerra", async () => {
+    const { falso, chamadas } = intermediarioFalso([{ html: "a", sessao: "S=1" }, { html: "b", sessao: "S=2" }]);
+    const esperas: number[] = [];
+    const c = cliente(falso as unknown as typeof fetch, esperas);
+    await c.pedir({ metodo: "GET", caminho: "/main.html" });
+    expect(c.temSessao).toBe(true);
+    const p = await c.pedir({ metodo: "GET", caminho: "/x.asp" });
+    expect(p.html).toBe("b");
+    expect(chamadas.map((x) => x.sessao)).toEqual([null, "S=1"]);
+    expect(esperas).toEqual([1200]); // a 2ª requisição esperou a pausa mínima
+    c.encerrar();
+    expect(c.temSessao).toBe(false);
+  });
+
+  it("repete leituras com espera crescente, mas nunca envios de formulário", async () => {
+    const leitura = intermediarioFalso([{ http: 502, json: { mensagem: "falha" } }, { http: 502, json: {} }, { html: "ok" }]);
+    const esperas: number[] = [];
+    const c = cliente(leitura.falso as unknown as typeof fetch, esperas);
+    expect((await c.pedir({ metodo: "GET", caminho: "/" })).html).toBe("ok");
+    expect(esperas).toEqual([1000, 200, 2000]); // espera crescente + o que faltava da pausa mínima de 1,2 s
+
+    const envio = intermediarioFalso([{ http: 502, json: { mensagem: "falha" } }, { html: "não deveria" }]);
+    const c2 = cliente(envio.falso as unknown as typeof fetch);
+    await expect(c2.pedir({ metodo: "POST", caminho: "/login.asp", campos: [["a", "b"]] })).rejects.toMatchObject({ codigo: "rede" });
+    expect(envio.falso).toHaveBeenCalledTimes(1);
+  });
+
+  it("explica quando o site não está autorizado no intermediário", async () => {
+    const { falso } = intermediarioFalso([{ http: 403, json: { erro: "origem_nao_permitida" } }]);
+    await expect(cliente(falso as unknown as typeof fetch).pedir({ metodo: "GET", caminho: "/" })).rejects.toThrow("ORIGENS_PERMITIDAS");
+  });
+
+  it("recusa endereço de intermediário sem https", () => {
+    expect(() => new ClienteSige("http://exemplo.com")).toThrow(ErroSige);
+    expect(() => new ClienteSige("http://localhost:8787")).not.toThrow();
+  });
+});
+
+describe("páginas do SIGE", () => {
+  it("lê o formulário de login na ordem do navegador", () => {
+    const f = lerFormularioLogin({ status: 200, url: "/login.asp", html: TELA_LOGIN });
+    expect(f?.acao).toBe("/login.asp");
+    expect(f?.maxUsuario).toBe(20);
+    expect(f?.maxSenha).toBe(15);
+    expect(f?.campos).toEqual([
+      ["professor", "N"],
+      ["site", ""],
+      { papel: "rede", nome: "nr_Codigo" },
+      { papel: "usuario", nome: "nm_Login" },
+      { papel: "senha", nome: "nm_Senha" },
+      { papel: "clique", nome: "" },
+    ]);
+  });
+
+  it("extrai a mensagem do alert e reconhece sessão expirada", () => {
+    expect(mensagemAlerta(LOGIN_RECUSADO)).toBe("Usuário ou senha inválidos! Tente novamente.");
+    expect(mensagemAlerta("<p>nada</p>")).toBeNull();
+    expect(pareceSessaoExpirada({ status: 200, url: "/x", html: "Sua sessão expirou. Efetue login novamente." })).toBe(true);
+    expect(pareceSessaoExpirada({ status: 200, url: "/x", html: POS_LOGIN })).toBe(false);
+  });
+});
+
+describe("login", () => {
+  it("segue o caminho do navegador e apaga a senha", async () => {
+    const { falso, chamadas } = intermediarioFalso([
+      { html: MAIN, url: "/main.html" },
+      { html: TELA_LOGIN, url: "/login.asp" },
+      { html: POS_LOGIN, url: "/academico/inicio.asp" },
+    ]);
+    const c = cliente(falso as unknown as typeof fetch);
+    const cred = credenciais();
+    const etapas: string[] = [];
+    const pagina = await entrarNoSige(c, cred, (e) => etapas.push(e), () => 0.5);
+
+    expect(pagina.url).toBe("/academico/inicio.asp");
+    expect(cred.senha).toBe(""); // descartada
+    expect(etapas).toEqual(["abrindo", "tela_login", "entrando"]);
+    expect(chamadas.map((x) => [x.corpo.metodo, x.corpo.caminho])).toEqual([
+      ["GET", "/main.html"],
+      ["POST", "/login.asp"],
+      ["POST", "/login.asp"],
+    ]);
+    expect(chamadas[1]?.corpo.campos).toEqual([
+      ["nrAcesso", "1"],
+      ["professor", "N"],
+    ]);
+    expect(chamadas[2]?.corpo.campos).toEqual([
+      ["professor", "N"],
+      ["site", ""],
+      ["nr_Codigo", "33"],
+      ["nm_Login", "gestor01"],
+      ["nm_Senha", "segredo123"],
+      ["x", "25"],
+      ["y", "9"],
+    ]);
+    expect(chamadas[2]?.sessao).toBe("ASPSESSIONIDX=abc; TS01=def");
+  });
+
+  it("senha recusada: mostra a mensagem do SIGE, apaga a senha e a sessão", async () => {
+    const { falso } = intermediarioFalso([{ html: MAIN }, { html: TELA_LOGIN }, { html: LOGIN_RECUSADO, url: "/login.asp" }]);
+    const c = cliente(falso as unknown as typeof fetch);
+    const cred = credenciais();
+    await expect(entrarNoSige(c, cred)).rejects.toMatchObject({
+      codigo: "credenciais",
+      message: "O SIGE respondeu: “Usuário ou senha inválidos! Tente novamente.”",
+    });
+    expect(cred.senha).toBe("");
+    expect(c.temSessao).toBe(false);
+  });
+
+  it("não envia nada sem usuário e senha, nem senha maior que o campo", async () => {
+    const vazio = intermediarioFalso([]);
+    await expect(entrarNoSige(cliente(vazio.falso as unknown as typeof fetch), credenciais(""))).rejects.toMatchObject({ codigo: "credenciais" });
+    expect(vazio.falso).not.toHaveBeenCalled();
+
+    const longa = intermediarioFalso([{ html: MAIN }, { html: TELA_LOGIN }]);
+    const cred = credenciais("x".repeat(16));
+    await expect(entrarNoSige(cliente(longa.falso as unknown as typeof fetch), cred)).rejects.toThrow("no máximo 15");
+    expect(longa.falso).toHaveBeenCalledTimes(2); // a senha não chegou a ser enviada
+    expect(cred.senha).toBe("");
+  });
+
+  it("reconhece o bloqueio do firewall, CAPTCHA e tela desconhecida", async () => {
+    const bloqueio = intermediarioFalso([{ html: BLOQUEIO }]);
+    await expect(entrarNoSige(cliente(bloqueio.falso as unknown as typeof fetch), credenciais())).rejects.toMatchObject({ codigo: "bloqueado" });
+
+    const captcha = intermediarioFalso([{ html: MAIN }, { html: `${TELA_LOGIN}<div class="g-recaptcha"></div>` }]);
+    await expect(entrarNoSige(cliente(captcha.falso as unknown as typeof fetch), credenciais())).rejects.toMatchObject({ codigo: "captcha" });
+
+    const mudou = intermediarioFalso([{ html: MAIN }, { html: "<form><input name='usuario'></form>" }]);
+    await expect(entrarNoSige(cliente(mudou.falso as unknown as typeof fetch), credenciais())).rejects.toMatchObject({ codigo: "pagina_inesperada" });
+  });
+});
+
+describe("mapa de páginas", () => {
+  it("anonimiza dados pessoais", () => {
+    expect(mascarar("CPF 123.456.789-09, nasc. 03/04/2010, tel (85) 99876-5432, a@b.com, matrícula 2026010203")).toBe(
+      "CPF [cpf], nasc. [data], tel [telefone], [e-mail], matrícula ##########",
+    );
+    expect(mascararCaminho("/academico/aluno.asp?cd_Aluno=1234567&nm=Ana%20Silva&tp=A&ano=2026")).toBe(
+      "/academico/aluno.asp?cd_Aluno=…&nm=…&tp=A&ano=…",
+    );
+    expect(pareceNome("Ana Silva Costa")).toBe(true);
+    expect(pareceNome("Maria Eduarda de Lima")).toBe(true);
+    expect(pareceNome("Lançamento de Notas")).toBe(false);
+    expect(pareceNome("Diário de Classe")).toBe(false);
+    expect(pareceNome("Turma A")).toBe(false);
+    expect(pareceNome("Relatórios")).toBe(false);
+  });
+
+  it("descreve frames, links, formulários e tabelas sem os dados", () => {
+    const html = `<html><head><title>Menu</title></head><body>
+      <a href="notas/lancar.asp?cd_Turma=123456">Lançamento de Notas</a>
+      <a href="aluno.asp?id=987654">Ana Silva Costa</a>
+      <a href="sair.asp">Sair</a>
+      <a href="javascript:abrir('relatorios/boletim.asp')">Boletim</a>
+      <a href="https://outro.site/x">Externo</a>
+      <span onclick="location.href='frequencia/consulta.asp'">Frequência</span>
+      <form name="frmBusca" action="busca.asp" method="post"><input name="cd_Turma" value="123456"><select name="ano"><option>2025</option><option>2026</option></select></form>
+      <table><tr><th>Nome</th><th>Nota</th><th>Faltas</th></tr><tr><td>Ana Silva</td><td>7,5</td><td>2</td></tr></table>
+      <table><tr><td>Ana Silva Costa</td><td>8,0</td></tr><tr><td>Breno Lima</td><td>5,0</td></tr></table>
+    </body></html>`;
+    const mapa = mapearPagina({ status: 200, url: "/academico/menu.asp", html });
+    expect(mapa.titulo).toBe("Menu");
+    const porTexto = Object.fromEntries(mapa.links.map((l) => [l.texto, l]));
+    expect(porTexto["Lançamento de Notas"]).toEqual({
+      texto: "Lançamento de Notas",
+      destino: "/academico/notas/lancar.asp?cd_Turma=…",
+      caminho: "/academico/notas/lancar.asp?cd_Turma=123456",
+    });
+    expect(porTexto["[texto oculto: parece um nome]"]?.destino).toBe("/academico/aluno.asp?id=…");
+    expect(porTexto["Sair"]?.caminho).toBeNull(); // nunca abre "Sair"
+    expect(porTexto["Boletim"]?.caminho).toBe("/academico/relatorios/boletim.asp");
+    expect(porTexto["Externo"]).toMatchObject({ destino: "(outro site)", caminho: null });
+    expect(porTexto["Frequência"]?.caminho).toBe("/academico/frequencia/consulta.asp");
+    expect(mapa.formularios).toEqual([{ nome: "frmBusca", metodo: "POST", acao: "/academico/busca.asp", campos: ["cd_Turma: text", "ano: select (2 opções)"] }]);
+    expect(mapa.tabelas).toEqual([
+      { linhas: 2, colunas: 3, cabecalho: ["Nome", "Nota", "Faltas"] },
+      { linhas: 2, colunas: 2, cabecalho: [] }, // 1ª linha com nomes não é cabeçalho
+    ]);
+
+    const texto = mapaComoTexto([mapa]);
+    expect(texto).not.toMatch(/123456|987654|Ana Silva|Breno/);
+    expect(texto).toContain("Formulário frmBusca POST → /academico/busca.asp");
+  });
+
+  it("mapeia o frameset depois do login", () => {
+    const mapa = mapearPagina({ status: 200, url: "/academico/inicio.asp", html: POS_LOGIN });
+    expect(mapa.frames.map((f) => [f.texto, f.destino, f.caminho])).toEqual([
+      ["topFrame", "/academico/academico/topo.asp", "/academico/academico/topo.asp"],
+      ["mainFrame", "/academico/academico/menu.asp?cd_Usuario=…&tp=A", "/academico/academico/menu.asp?cd_Usuario=1234567&tp=A"],
+    ]);
+  });
+});
